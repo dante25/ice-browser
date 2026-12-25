@@ -11,16 +11,23 @@ with tempfile.TemporaryDirectory() as t:
     src=Path(sys.argv[1]).resolve()
     root=Path(t)/'uc'
     (root/'patches').mkdir(parents=True)
-    for f in ('chromium_version.txt','revision.txt','patches/series','domain_substitution.list'):
+    for f in ('chromium_version.txt','revision.txt','patches/series','domain_substitution.list','pruning.list'):
         shutil.copyfile(src/f,root/f)
-    pref='patches/core/ungoogled-chromium/remove-unused-preferences-fields.patch'
+    pref='patches/core/ungoogled-chromium/move-js-optimizer-unfamiliar-sites.patch'
     (root/pref).parent.mkdir(parents=True)
     shutil.copyfile(src/pref,root/pref)
     m['prepare'](root)
     m['prepare'](root)
     listing=(root/'patches/series').read_text().splitlines()
     assert not set(listing).intersection(m['SKIP'])
-    assert len(listing)==len((src/'patches/series').read_text().splitlines())-4
+    assert len(listing)==len((src/'patches/series').read_text().splitlines())-5
+    assert pref.removeprefix('patches/') not in listing
+    assert 'ice-optimizer-ui.patch' in listing
+    ui=(root/'patches/ice-optimizer-ui.patch').read_text()
+    assert 'v8_page.ts' in ui and ui.count('--- a/')==1
+    assert len(m['PREFS'])==4
+    assert (root/'pruning.list').read_text().splitlines()==[
+        f for f in (src/'pruning.list').read_text().splitlines() if f not in m['PREFS']]
     domains=(root/'domain_substitution.list').read_text().splitlines()
     assert 'components/sync/base/sync_util.h' not in domains
     assert 'google_apis/gaia/gaia_urls.cc' not in domains

@@ -12,6 +12,9 @@ DOMAINS = '01ae6864e6f1e0fb1edd6d6c59756f2b7063d270c2464757fbfd7229f5cf762e'
 SKIP = {'core/ungoogled-chromium/'+s+'.patch' for s in (
     'disable-gaia','disable-gcm','disable-google-host-detection','remove-unused-preferences-fields'
 )} | {'extra/ungoogled-chromium/remove-uneeded-ui.patch'}
+PREFS = {base + ext for base in (
+    'components/safe_browsing/core/common/safe_browsing_prefs',
+    'components/signin/public/base/signin_pref_names') for ext in ('.cc','.h')}
 KEEP = ('components/sync/', 'components/signin/', 'components/gcm_driver/',
         'components/invalidation/', 'components/trusted_vault/',
         'google_apis/gaia/', 'google_apis/gcm/', 'google_apis/google_api_keys.',
@@ -35,29 +38,37 @@ def prepare(uc):
     marker=uc/'.ice-sync-v2'
     if (uc/'chromium_version.txt').read_text().strip()!='156.0.8078.79' or (uc/'revision.txt').read_text().strip()!='1':
         raise ValueError('Wrong Chromium revision')
-    raw=[series.read_bytes(),domains.read_bytes()]
+    inputs=(series,domains,uc/'pruning.list')
+    raw=[path.read_bytes() for path in inputs]
     ids=[hashlib.sha256(b).hexdigest() for b in raw]
     if marker.exists():
         if (marker.read_text().split()!=ids or
             any(s.startswith(KEEP) for s in raw[1].decode().splitlines())):
             raise ValueError('Modified Sync inputs; use a clean checkout')
         return
-    if ids!=[SERIES,DOMAINS]:
+    if ids[:2]!=[SERIES,DOMAINS]:
         raise ValueError('Expected pristine 156.0.8078.79-1 patch and domain lists')
-    lines,files=[b.decode().splitlines(keepends=True) for b in raw]
+    lines,files,pruning=[b.decode().splitlines(keepends=True) for b in raw]
     if not SKIP.issubset({s.strip() for s in lines}):raise ValueError('Unexpected patch selection')
-    # One unrelated include removal is required by move-js-optimizer-unfamiliar-sites.
-    original='core/ungoogled-chromium/remove-unused-preferences-fields.patch'
+    # Keeping the preference targets also requires their sources on Linux.
+    # Android edits unrelated jar entries before this step.
+    paths=[s.strip() for s in pruning]
+    if any(paths.count(f)!=1 for f in PREFS):
+        raise ValueError('Unexpected preference pruning list')
+    # The original Safe Browsing preference now owns the optimizer setting.
+    # Keep only the UI hunk, avoiding duplicate declaration and registration.
+    original='core/ungoogled-chromium/move-js-optimizer-unfamiliar-sites.patch'
     prefs=(uc/'patches'/original).read_bytes()
-    if hashlib.sha256(prefs).hexdigest()!='b00d48aa7b8053220fbb7c22cbe06dbb28faf41faefdd8d6aa69500a3be21133':
-        raise ValueError('Unexpected preferences patch')
+    if hashlib.sha256(prefs).hexdigest()!='05960ff43b77d1b7b4ad335aaeb94d773b500573537f6cc1388b8a995f711bdf':
+        raise ValueError('Unexpected optimizer patch')
     piece,=[v for v in re.split(rb'(?m)(?=^--- a/)',prefs)
-            if v.startswith(b'--- a/chrome/browser/content_settings/generated_javascript_optimizer_pref.cc\n')]
-    dep='ice-optimizer-include.patch'
+            if v.startswith(b'--- a/chrome/browser/resources/settings/site_settings/v8_page.ts\n')]
+    dep='ice-optimizer-ui.patch'
     replace(uc/'patches'/dep,piece)
-    out=[''.join(dep+'\n' if s.strip()==original else s for s in lines if s.strip() not in SKIP or s.strip()==original).encode(),
-         ''.join(s for s in files if not s.startswith(KEEP)).encode()]
-    for path,b in zip((series,domains),out):replace(path,b)
+    out=[''.join(dep+'\n' if s.strip()==original else s for s in lines if s.strip() not in SKIP).encode(),
+         ''.join(s for s in files if not s.startswith(KEEP)).encode(),
+         ''.join(s for s in pruning if s.strip() not in PREFS).encode()]
+    for path,b in zip(inputs,out):replace(path,b)
     replace(marker,(' '.join(hashlib.sha256(b).hexdigest() for b in out)+'\n').encode())
     print('Ice: keeping native Chromium sign-in and Sync sources. Google authorization still required.')
 
