@@ -359,5 +359,6 @@ badperm="$(grep ' \./opt/ice-browser/resources/ice-builtins/' <<< "$listing" \
 grep -qE "^-rwxr-xr-x root/root .* \./opt/ice-browser/uvoz/ice-uvoz.py$" <<< "$listing" \
     || die "ice-uvoz.py missing or not executable"
 dpkg-deb -f "$FILE" Package Version Depends >/dev/null
+dpkg-deb --fsys-tarfile "$FILE" | python3 "$ICE/core-build/tools/verify-sniffer.py" "$FILE" "$ICE/own-extensions/video-sniffer"
 echo "$FILE"
 ls -la "$FILE" | awk '{printf "[ice-deb] size: %.1f MB\n", $5/1048576}'

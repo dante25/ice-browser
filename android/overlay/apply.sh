@@ -57,3 +57,10 @@ if [ -f .github/actions/build-stage/action.yml ]; then
 fi
 
 echo "Ice overlay applied: $n patch(es), $(wc -l < /tmp/ice-flags.gn) GN arg line(s)"
+
+# Check the actual signed APK before the release artifact is uploaded.
+cp "$REPO/core-build/tools/verify-sniffer.py" ice-android/
+cat >> build/release.sh <<'ICE_VERIFY_VS'
+
+python3 ice-android/verify-sniffer.py "$REL/ChromePublic_${ARCH}.apk" ice-files
+ICE_VERIFY_VS
