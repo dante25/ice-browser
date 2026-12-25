@@ -18,73 +18,134 @@ function showLast() {
   } catch (e) {}
 }
 
-// Netscape bookmark file: <DL><DT><H3>folder</H3><DL>...</DL><DT><A HREF=...>link</A></DL>
+const source = document.getElementById('source');
+const go = document.getElementById('go');
+let pending;
+function reset() {
+  pending = null;
+  go.hidden = true;
+  bm.value = '';
+  bmNote.textContent = '';
+  bmNote.classList.remove('err');
+  document.getElementById('guide').textContent = source.value === 'Firefox'
+    ? 'Firefox na računaru → Oznake → Upravljaj oznakama → Uvoz i rezervne kopije → Izvezi oznake u HTML.'
+    : 'U izvornom browseru na računaru otvori upravitelj oznaka i odaberi izvoz oznaka u HTML.';
+}
+source.addEventListener('change', reset);
+
+function webUrl(url) {
+  try {
+    const u = new URL(url);
+    if (['http:', 'https:'].includes(u.protocol) && !u.username && !u.password) return u.href;
+  } catch {}
+  return null;
+}
+
 function parse(html) {
-  const doc = new DOMParser().parseFromString(html, 'text/html');
-  const walk = (dl) => {
-    const out = [];
+  // Template sadržaj ostaje inertan. Ne umećemo nijedan uvezeni element u prikaz.
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const rows = [];
+  let skipped = 0;
+  function walk(dl, path) {
+    if (path.length > 64) throw new Error('Previše ugniježđenih mapa.');
     for (const dt of dl.children) {
       if (dt.tagName !== 'DT') continue;
       const a = dt.querySelector(':scope > a');
       const h3 = dt.querySelector(':scope > h3');
       if (a) {
-        const url = a.getAttribute('href') || '';
-        if (/^(https?|ftp|file|chrome|edge|about):/i.test(url)) out.push({ title: a.textContent.trim() || url, url });
+        const url = webUrl(a.getAttribute('href'));
+        if (url) rows.push({ url, title: a.textContent.trim() || url, path });
+        else skipped++;
       } else if (h3) {
-        // the folder's list is inside the DT or right after it (browsers write both)
-        let sub = dt.querySelector(':scope > dl');
-        if (!sub && dt.nextElementSibling && dt.nextElementSibling.tagName === 'DL') sub = dt.nextElementSibling;
-        out.push({ title: h3.textContent.trim() || 'Folder', children: sub ? walk(sub) : [] });
+        const sub = dt.querySelector(':scope > dl') || dt.nextElementSibling;
+        if (sub?.tagName === 'DL') walk(sub, [...path, h3.textContent.trim() || 'Mapa']);
       }
     }
-    return out;
-  };
-  const top = doc.querySelector('dl');
-  return top ? walk(top) : [];
+  }
+  const top = template.content.querySelector('dl');
+  if (top) walk(top, []);
+  if (!rows.length) throw new Error('Nema HTTP ili HTTPS oznaka. Odaberi HTML izvoz oznaka.');
+  return { rows, skipped };
 }
 
-async function target() {
-  const [root] = await chrome.bookmarks.getTree();
-  const kids = root.children || [];
-  // "Other bookmarks" (id 2) on desktop; on Android the first writable folder (mobile bookmarks)
-  const parent = kids.find((n) => n.id === '2' && !n.unmodifiable) || kids.find((n) => !n.unmodifiable && !n.url) || kids[0];
-  const d = new Date();
-  return chrome.bookmarks.create({ parentId: parent.id, title: `Uvezeno ${d.toLocaleDateString()}` });
-}
-
-async function add(parentId, items, count) {
-  for (const it of items) {
-    if (it.children) {
-      const f = await chrome.bookmarks.create({ parentId, title: it.title });
-      count.folders++;
-      await add(f.id, it.children, count);
-    } else {
-      await chrome.bookmarks.create({ parentId, title: it.title, url: it.url });
-      count.links++;
+async function merge(parent, rows, stats) {
+  const cache = new Map();
+  async function index(node) {
+    if (!cache.has(node.id)) {
+      const folders = new Map(), urls = new Set();
+      for (const child of node.children || []) {
+        if (child.url) urls.add(webUrl(child.url));
+        else if (!child.unmodifiable && !folders.has(child.title)) folders.set(child.title, child);
+      }
+      cache.set(node.id, { folders, urls });
     }
+    return cache.get(node.id);
+  }
+  for (const { path, url, title } of rows) {
+    let node = parent;
+    for (const name of path) {
+      const { folders } = await index(node);
+      if (!folders.has(name)) {
+        const folder = await chrome.bookmarks.create({ parentId: node.id, title: name });
+        folders.set(name, folder);
+      }
+      node = folders.get(name);
+    }
+    const { urls } = await index(node);
+    if (urls.has(url)) stats.duplicates++;
+    else {
+      await chrome.bookmarks.create({ parentId: node.id, title, url });
+      urls.add(url);
+      stats.links++;
+    }
+    stats.processed++;
+    if (stats.processed % 50 === 0) bmNote.textContent = 'Obrađeno ' + stats.processed + ' / ' + rows.length;
   }
 }
 
 bm.addEventListener('change', async () => {
-  const file = bm.files && bm.files[0];
+  const file = bm.files[0];
   if (!file) return;
-  bmNote.classList.remove('err');
-  bmNote.textContent = 'Uvozim…';
+  reset();
+  bm.disabled = source.disabled = true;
   try {
-    const items = parse(await file.text());
-    if (!items.length) throw new Error('u fajlu nema bookmarksa (treba HTML izvoz bookmarksa)');
-    const count = { links: 0, folders: 0 };
-    const folder = await target();
-    await add(folder.id, items, count);
-    const text = `Bookmarks: ${count.links} linkova, ${count.folders} foldera → "${folder.title}"`;
-    bmNote.textContent = 'Gotovo. ' + text;
-    try { localStorage.setItem('ice-uvoz-last', JSON.stringify({ when: Date.now(), text })); } catch (e) {}
-    showLast();
+    if (file.size > 32 * 1024 * 1024) throw new Error('Fajl je veći od 32 MiB.');
+    const { rows, skipped } = parse(await file.text());
+    const name = 'Uvezeno · ' + source.value;
+    pending = rows.map(row => ({ ...row, path: [name, ...row.path] }));
+    bmNote.textContent = file.name + ' · ' + rows.length + ' web oznaka → ' + name + '. Preskočenih adresa izvan podržanog formata je ' + skipped + '.';
+    go.textContent = 'Uvezi oznake';
+    go.hidden = false;
   } catch (e) {
     bmNote.classList.add('err');
-    bmNote.textContent = `Greška: ${e.message}`;
-  }
-  bm.value = '';
+    bmNote.textContent = e.message;
+  } finally { bm.disabled = source.disabled = false; }
 });
 
+go.addEventListener('click', async () => {
+  if (!pending || go.disabled) return;
+  bm.disabled = source.disabled = go.disabled = true;
+  bmNote.classList.remove('err');
+  bmNote.textContent = 'Uvozim…';
+  const stats = { links: 0, duplicates: 0, processed: 0 };
+  try {
+    const [root] = await chrome.bookmarks.getTree();
+    const folders = root.children.filter(n => !n.unmodifiable && !n.url);
+    const parent = folders.find(n => n.folderType === 'mobile') || folders.find(n => n.id === '3') || folders[0];
+    if (!parent) throw new Error('Nema dostupne mape za upis.');
+    await merge(parent, pending, stats);
+    const text = source.value + ' · Dodano ' + stats.links + ' · Duplikati ' + stats.duplicates;
+    reset();
+    bmNote.textContent = 'Uvoz završen.';
+    try { localStorage.setItem('ice-uvoz-last', JSON.stringify({ when: Date.now(), text })); } catch {}
+    showLast();
+    if (lastBox.hidden || !lastBox.textContent.includes(text)) bmNote.textContent = text;
+  } catch (e) {
+    bmNote.classList.add('err');
+    bmNote.textContent = 'Uvoz zaustavljen. Dodano ' + stats.links + '. ' + e.message + ' Ponovi uvoz da nastaviš.';
+    go.textContent = 'Nastavi uvoz';
+  } finally { bm.disabled = source.disabled = go.disabled = false; }
+});
+reset();
 showLast();

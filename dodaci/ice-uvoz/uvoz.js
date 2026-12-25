@@ -1,7 +1,7 @@
 // Uvoz iz drugog browsera: stranica dodatka (otvara se u Ice panelu ili kao popup).
 // Posao radi /opt/ice-browser/uvoz/ice-uvoz.py preko native messaginga ("ice.uvoz").
 // Tekst iz hosta se uvijek postavlja kao tekst (nikad kao HTML).
-const WHAT = { bookmarks: 'Bookmarks', history: 'Historija', passwords: 'Lozinke', settings: 'Dozvole stranica i zoom' };
+const WHAT = { bookmarks: 'Oznake i mape', history: 'Historija', passwords: 'Lozinke', settings: 'Dozvole stranica i zoom' };
 const main = document.getElementById('main');
 const lastBox = document.getElementById('last');
 
@@ -44,17 +44,25 @@ async function start() {
     return;
   }
   let chosen = data.sources[0];
+  const detail = el('p', { class: 'note', role: 'status' });
+  const updateDetail = () => {
+    detail.textContent = chosen.browser === 'firefox'
+      ? 'Firefox podržava uvoz oznaka i historije. Lozinke prenesi putem upravitelja lozinki.'
+      : 'Lozinke i dozvole stranica uvoze se samo ako ih odabereš.';
+  };
+  updateDetail();
   const what = el('div', { class: 'what' });
-  const note = el('p', { class: 'note' }, 'Podaci se dodaju postojećim, ništa se ne briše. Ice se zatvara i ponovo otvara (otvoreni tabovi se zatvaraju). Prije uvoza se pravi rezervna kopija.');
+  const note = el('p', { class: 'note' }, 'Sačuvaj rad u otvorenim karticama. Ice će se zatvoriti, napraviti rezervnu kopiju i ponovo pokrenuti.');
   const go = el('button', { id: 'go' }, 'Uvezi i ponovo pokreni Ice');
   const drawWhat = () => what.replaceChildren(...Object.entries(WHAT).map(([k, t]) => {
     const can = chosen.can.includes(k);
-    return el('label', { class: can ? '' : 'off' }, el('input', { type: 'checkbox', value: k, checked: can, disabled: !can }), ` ${t}${can ? '' : ' (nije podržano za ovaj browser)'}`);
+    return el('label', { class: can ? '' : 'off' }, el('input', { type: 'checkbox', value: k, checked: can && k !== 'passwords' && k !== 'settings', disabled: !can }), ` ${t}${can ? '' : ' (nije podržano za ovaj browser)'}`);
   }));
-  const list = el('div', { class: 'chips' }, ...data.sources.map((s, i) => el('button', { class: `chip${i ? '' : ' on'}`, onclick: (ev) => {
-    list.querySelectorAll('.chip').forEach((c) => c.classList.remove('on'));
+  const list = el('div', { class: 'chips' }, ...data.sources.map((s, i) => el('button', { class: `chip${i ? '' : ' on'}`, 'aria-pressed': String(i === 0), onclick: (ev) => {
+    list.querySelectorAll('.chip').forEach((c) => { c.classList.remove('on'); c.setAttribute('aria-pressed', 'false'); });
     ev.currentTarget.classList.add('on');
-    chosen = s; drawWhat();
+    ev.currentTarget.setAttribute('aria-pressed', 'true');
+    chosen = s; drawWhat(); updateDetail();
   } }, s.label)));
   drawWhat();
   go.addEventListener('click', async () => {
@@ -63,7 +71,6 @@ async function start() {
     go.disabled = true; note.textContent = 'Zatvaram Ice i uvozim...';
     try { await host({ cmd: 'start', source: chosen.id, what: sel }); } catch (e) { go.disabled = false; note.textContent = `Greška: ${e.message}`; note.classList.add('err'); }
   });
-  main.replaceChildren(el('h2', {}, 'Odakle'), list, el('h2', {}, 'Šta'), what, go, note,
-    el('p', { class: 'note' }, 'Firefox lozinke: izvezi ih u CSV u Firefoxu, pa uvezi u Lozinke → Postavke → Uvoz lozinki.'));
+  main.replaceChildren(el('h2', {}, 'Browser i profil'), list, el('h2', {}, 'Podaci za uvoz'), what, detail, note, go);
 }
 start();

@@ -68,16 +68,64 @@ async function copy(b, text) {
   setTimeout(() => (b.textContent = old), 1000);
 }
 
-function openStream(it, url = it.url) {
-  const q = new URLSearchParams({ url, page: it.page || '', name: baseName(it) });
-  chrome.tabs.create({ url: chrome.runtime.getURL('downloader.html') + '?' + q });
+// Downloads run in the background (offscreen page, same Referer/Origin trick as downloader.html) and are
+// saved by chrome.downloads: no tab is opened. Progress is on the toolbar icon.
+// What is happening, written where it cannot be missed.
+function say(text, ok) {
+  const el = document.getElementById('msg');
+  el.hidden = !text;
+  el.textContent = text || '';
+  el.className = ok === true ? 'ok' : ok === false ? 'err' : '';
+}
+
+async function ask(message, b) {
+  const old = b?.textContent;
+  say('Working… (keep this popup open)');
+  if (b) b.disabled = true;
+  try {
+    let r = await chrome.runtime.sendMessage(message);
+    if (!r) {
+      // The background worker may just be waking up: ask once more, then find out what is wrong.
+      await new Promise((ok) => setTimeout(ok, 1500));
+      r = await chrome.runtime.sendMessage(message);
+    }
+    if (!r) {
+      const mine = chrome.runtime.getManifest().version;
+      const bg = await chrome.runtime.sendMessage({ type: 'ver' }).catch(() => null);
+      if (bg?.error) {
+        say(`✕ The background part crashed while loading: ${bg.error.slice(0, 600)}`, false);
+        return;
+      }
+      say(
+        !bg
+          ? `✕ The extension's background part is not running (popup v${mine}). Open chrome://extensions, find Video Sniffer, click "service worker" or "Errors" and read the error there.`
+          : bg.v !== mine
+            ? `✕ The background part is v${bg.v} but this popup is v${mine}: the browser is still running an old copy. Close Ice completely (also in the tray) and start it again.`
+            : `✕ The background part (v${bg.v}) did not answer this request. Open chrome://extensions → Video Sniffer → "service worker" → Console and tell me the red error.`,
+        false
+      );
+    } else say(r.ok ? `✓ ${r.note}` : `✕ ${r.error}`, !!r.ok);
+  } catch (e) {
+    say(`✕ ${e.message || e}`, false);
+  }
+  if (b) {
+    b.disabled = false;
+    b.textContent = old;
+  }
+}
+
+function startDl(job, b) {
+  return ask({ type: 'popdl', tabId: tab.id, page: tab.url || '', ...job }, b);
+}
+
+function openStream(it, url = it.url, b) {
+  startDl({ mode: 'hls', url, name: baseName(it) }, b);
 }
 
 // Many CDNs refuse the bare request chrome.downloads sends (no Origin/Referer), so files are fetched
 // by an extension page that presents itself as the site; it then hands the data to the downloads API.
-function openFile(it) {
-  const q = new URLSearchParams({ url: it.url, page: it.page || '', name: baseName(it), ext: extOf(it), mode: 'file' });
-  chrome.tabs.create({ url: chrome.runtime.getURL('downloader.html') + '?' + q });
+function openFile(it, b) {
+  startDl({ mode: 'file', url: it.url, name: baseName(it), ext: extOf(it) }, b);
 }
 
 function parseDash(text) {
@@ -142,7 +190,7 @@ async function fillVariants(it, box) {
     if (it.kind === 'hls') {
       box.append(
         variantRow(variantLabel(v), [
-          btn('Download', () => openStream(it, v.url)),
+          btn('Download', (b) => openStream(it, v.url, b)),
           btn('Copy URL', (b) => copy(b, v.url)),
         ])
       );
@@ -266,7 +314,7 @@ async function setReferer() {
             { header: 'Origin', operation: 'set', value: new URL(tab.url).origin },
           ],
         },
-        condition: { resourceTypes: ['xmlhttprequest'], initiatorDomains: [chrome.runtime.id] },
+        condition: { resourceTypes: ['xmlhttprequest'], initiatorDomains: [chrome.runtime.id], excludedRequestDomains: ['127.0.0.1', 'localhost'] },
       },
     ],
   });
@@ -319,19 +367,9 @@ function youtubeId(url) {
 }
 
 // Direct YouTube download: the downloader page fetches the video (and audio) mp4 and merges them.
-function openMerge(info, video, audio, quality) {
+function openMerge(info, video, audio, quality, b) {
   const title = safeName((tab.title || '').replace(/ - YouTube$/, '')) || info.id;
-  const q = new URLSearchParams({
-    v: video.url,
-    vs: video.size || '',
-    a: audio?.url || '',
-    as: audio?.size || '',
-    page: tab.url,
-    name: `${title} [${quality}]`,
-    ua: info.streams?.ua || '',
-    mode: 'merge',
-  });
-  chrome.tabs.create({ url: chrome.runtime.getURL('downloader.html') + '?' + q });
+  startDl({ mode: 'ytmerge', video: video.url, vs: video.size || 0, audio: audio?.url || '', as: audio?.size || 0, name: `${title} [${quality}]` }, b);
 }
 
 // The card lists what the player offers (read from its own data), a Download button where a direct
@@ -355,16 +393,13 @@ function ytCard(info) {
   const s0 = info.streams;
   const version = chrome.runtime.getManifest?.().version || '?';
   meta.textContent = s0
-    ? `v${version} · direct streams${s0.client ? ` (${s0.client})` : ''}: ${s0.video.length} video, ${s0.muxed.length} muxed, audio ${s0.audio ? 'ok' : 'MISSING'} · Download saves video + audio as one mp4. Other qualities: yt-dlp.`
-    : `v${version} · no direct streams found${info.diag ? ` - YouTube answered: ${info.diag.join(' | ')}` : ' yet (reload the page and reopen this popup)'}. yt-dlp works for any quality.`;
+    ? `v${version} · direct streams: ${s0.video.length} video, ${s0.muxed.length} muxed, audio ${s0.audio ? 'ok' : 'MISSING'} · Download saves video + audio as one mp4. Other qualities: yt-dlp.`
+    : `v${version} · no direct streams found yet (reload the page and reopen this popup). yt-dlp works for any quality.`;
 
   const box = document.createElement('div');
   box.className = 'variants';
   const best = new Map();
-  // The player did not report its qualities (Shorts, a page still loading): list what the direct streams offer.
-  const s1 = info.streams;
-  const formats = info.formats?.length ? info.formats : s1 ? [...s1.video, ...s1.muxed].map((x) => ({ itag: x.itag, label: x.label || `${x.height}p`, height: x.height, fps: x.fps, codec: x.codec || '', bitrate: x.bitrate || 0 })) : [];
-  for (const f of formats) {
+  for (const f of info.formats) {
     const k = `${f.label}|${f.fps}`;
     if (!best.has(k) || best.get(k).bitrate < f.bitrate) best.set(k, f);
   }
@@ -381,8 +416,10 @@ function ytCard(info) {
     const s = info.streams;
     const stream = !premium && s && (s.video.find((x) => x.height === f.height && x.fps === f.fps) || s.video.find((x) => x.height === f.height));
     const muxed = !premium && s && s.muxed.find((x) => x.height === f.height);
-    if (stream && s.audio) buttons.push(btn('Download', () => openMerge(info, stream, s.audio, f.label)));
-    else if (muxed) buttons.push(btn('Download', () => openMerge(info, muxed, null, f.label)));
+    if (stream && s.audio) buttons.push(btn('Download', (b) => openMerge(info, stream, s.audio, f.label, b)));
+    else if (muxed) buttons.push(btn('Download', (b) => openMerge(info, muxed, null, f.label, b)));
+    // No direct stream for this quality (YouTube hides them): the helper's yt-dlp downloads it.
+    if (!buttons.length) buttons.push(btn('Download', (b) => startDl({ mode: 'ythelper', url: tab.url, height: f.height || 0, cookies: premium }, b)));
     buttons.push(btn('yt-dlp', (b) => copy(b, `yt-dlp${cookies} -f ${sq(sel)} ${sq(tab.url)}`)));
     if (helper) buttons.push(runBtn(() => ({ url: tab.url, format: sel, cookies: premium })));
     box.append(variantRow(label, buttons));
@@ -417,9 +454,9 @@ function row(it, playing = false) {
   const actions = document.createElement('div');
   actions.className = 'actions';
   if (it.kind === 'file') {
-    actions.append(btn('Download', () => openFile(it)));
+    actions.append(btn('Download', (b) => openFile(it, b)));
   } else if (it.kind === 'hls') {
-    actions.append(btn('Download stream', () => openStream(it)));
+    actions.append(btn('Download stream', (b) => openStream(it, it.url, b)));
   }
   actions.append(btn('Copy URL', (b) => copy(b, it.url)));
   const ref = it.page ? ` --referer ${sq(it.page)}` : '';
@@ -482,6 +519,7 @@ async function render() {
     helperLine.textContent = 'Helper is running, but yt-dlp is not installed.';
   }
   render();
+  document.getElementById('best').addEventListener('click', (e) => ask({ type: 'quickTab', tabId: tab.id }, e.target));
   const probeBox = document.getElementById('probe');
   chrome.storage.local.get({ probe: true }).then((o) => (probeBox.checked = o.probe));
   probeBox.addEventListener('change', () => chrome.storage.local.set({ probe: probeBox.checked }));
@@ -496,6 +534,3 @@ async function render() {
   document.getElementById('ytpage').addEventListener('click', (e) => copy(e.target, `yt-dlp ${sq(tab.url)}`));
   document.getElementById('ytformats').addEventListener('click', (e) => copy(e.target, `yt-dlp -F ${sq(tab.url)}`));
 })();
-
-// the popup stays open on Android (downloads) until closed here
-document.getElementById('iceClose').addEventListener('click', () => window.close());

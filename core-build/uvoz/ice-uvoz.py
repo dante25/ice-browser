@@ -24,6 +24,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 
 HOME = os.environ.get('ICE_IMPORT_HOME') or os.path.expanduser('~')  # ICE_IMPORT_HOME: samo za testove
 PROFILE = os.environ.get('ICE_PROFILE') or os.path.join(
@@ -49,7 +50,7 @@ CHROMIUM_FAMILY = [
     ('ice-stari', 'Ice (stara verzija)', ['chromium'], ['.config/Ice/chromium']),
 ]
 FIREFOX_DIRS = ['.mozilla/firefox', '.config/mozilla/firefox', 'snap/firefox/common/.mozilla/firefox',
-                '.var/app/org.mozilla.firefox/.mozilla/firefox']
+                '.var/app/org.mozilla.firefox/.mozilla/firefox', '.var/app/org.mozilla.firefox/config/mozilla/firefox']
 ALL = ['bookmarks', 'history', 'passwords', 'settings']
 
 
@@ -65,7 +66,7 @@ def read_json(path, fallback=None):
 def chromium_profiles(root):
     def is_profile(d):
         return os.path.isfile(os.path.join(d, 'Preferences')) and any(
-            os.path.isfile(os.path.join(d, f)) for f in ('Bookmarks', 'History', 'Login Data'))
+            os.path.isfile(os.path.join(d, f)) for f in ('Bookmarks', 'AccountBookmarks', 'History', 'Login Data', 'Login Data For Account'))
     names = ((read_json(os.path.join(root, 'Local State'), {}) or {}).get('profile') or {}).get('info_cache') or {}
     out = []
     if is_profile(root):
@@ -111,8 +112,13 @@ def sources():
         seen.add(real)
         flavor = 'Flatpak' if rel.startswith('.var/app/') else 'Snap' if rel.startswith('snap/') else ''
         label = ' '.join(x for x in [name, flavor and '(%s)' % flavor, pname and pname != 'default' and '· ' + pname] if x)
+        can = ['bookmarks', 'history']
+        if kind == 'chromium':
+            files = {'bookmarks': ('Bookmarks', 'AccountBookmarks'), 'history': ('History',),
+                     'passwords': ('Login Data', 'Login Data For Account'), 'settings': ('Preferences',)}
+            can = [k for k, names in files.items() if any(os.path.isfile(os.path.join(d, n)) for n in names)]
         out.append({'id': d, 'kind': kind, 'browser': key, 'label': label, 'keyring': keyring,
-                    'can': ['bookmarks', 'history'] if kind == 'firefox' else list(ALL)})
+                    'can': can})
 
     for key, name, keyring, dirs in CHROMIUM_FAMILY:
         for rel in dirs:
@@ -215,6 +221,19 @@ def read_firefox_bookmarks(d):
     return out
 
 
+def write_json_atomic(path, data):
+    tmp = tempfile.NamedTemporaryFile(mode='w', encoding='utf-8', dir=os.path.dirname(path), delete=False)
+    try:
+        with tmp:
+            json.dump(data, tmp, ensure_ascii=False, indent=2)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, path)
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
+
+
 def import_bookmarks(src, ice):
     tree = read_firefox_bookmarks(src['id']) if src['kind'] == 'firefox' else read_chromium_bookmarks(src['id'])
     tree['bar'], tree['other'] = prune(tree['bar']), prune(tree['other'])
@@ -223,64 +242,79 @@ def import_bookmarks(src, ice):
         return 'nema bookmarksa'
     now = str(int(time.time() * 1000000) + CHROME_EPOCH)
 
-    def to_chromium(n):
-        if 'url' in n:
-            return {'type': 'url', 'name': n['name'], 'url': n['url'], 'date_added': n.get('added') or now}
-        return {'type': 'folder', 'name': n['name'], 'date_added': n.get('added') or now, 'date_modified': '0',
-                'children': [to_chromium(c) for c in n['children']]}
-
     path = os.path.join(ice, 'Bookmarks')
-    data = read_json(path, None) or {'roots': {}, 'version': 1}
-    data.setdefault('roots', {})
+    data = read_json(path) if os.path.exists(path) else {'roots': {}, 'version': 1}
+    if not isinstance(data, dict) or not isinstance(data.get('roots'), dict):
+        raise ValueError('Ice oznake nisu čitljive. Prvo obnovi Bookmarks iz rezervne kopije.')
+    roots = data['roots']
     root_names = {'bookmark_bar': 'Bookmarks bar', 'other': 'Other bookmarks', 'synced': 'Mobile bookmarks'}
     for k, name in root_names.items():
-        if not isinstance(data['roots'].get(k), dict):
-            data['roots'][k] = {'children': [], 'name': name, 'type': 'folder', 'date_added': now, 'date_modified': '0'}
-        data['roots'][k].setdefault('children', [])
+        node = roots.setdefault(k, {'children': [], 'name': name, 'type': 'folder', 'date_added': now, 'date_modified': '0'})
+        if not isinstance(node, dict) or not isinstance(node.get('children'), list):
+            raise ValueError('Neispravna mapa oznaka u Iceu.')
 
-    def ice_count(n):
-        return 1 if n.get('type') == 'url' else sum(ice_count(c) for c in n.get('children') or [])
+    def walk(nodes):
+        for n in nodes:
+            yield n
+            yield from walk(n.get('children', []))
 
-    if not any(ice_count(data['roots'][k]) for k in root_names):
-        # Ice još nema bookmarksa: isti raspored kao u izvornom browseru
-        data['roots']['bookmark_bar']['children'] = [to_chromium(n) for n in tree['bar']]
-        data['roots']['other']['children'] = [to_chromium(n) for n in tree['other']]
-        where = 'raspored kao u izvoru'
-    else:
-        # Ice već ima bookmarkse: uvezeni idu u zaseban folder na traci (ponovni uvoz ga zamjenjuje)
-        name = 'Uvezeno iz ' + src['label']
-        kids = [to_chromium(n) for n in tree['bar']]
+    existing = list(walk(roots.values()))
+    next_id = max([0] + [int(n['id']) for n in existing if n.get('id')])
+    for n in existing:
+        if not n.get('id'):
+            next_id += 1
+            n['id'] = str(next_id)
+
+    # Trajan GUID zavisi od izvornog profila, putanje i URL-a. Korisničke izmjene ostaju netaknute.
+    def guid(parts):
+        key = json.dumps([os.path.realpath(src['id']), parts]).encode()
+        return str(uuid.UUID(bytes=hashlib.sha256(key).digest()[:16], version=4))
+
+    by_guid = {n['guid']: n for n in existing if n.get('guid')}
+    def folder(parent, name, key):
+        nonlocal next_id
+        ident = guid(key)
+        if ident in by_guid:
+            return by_guid[ident]['children']
+        next_id += 1
+        node = {'type': 'folder', 'name': name, 'guid': ident, 'id': str(next_id),
+                'date_added': now, 'date_modified': now, 'children': []}
+        parent.append(node)
+        by_guid[ident] = node
+        return node['children']
+
+    added = 0
+    def merge(parent, nodes, key):
+        nonlocal next_id, added
+        for n in nodes:
+            if 'url' not in n:
+                sub = key + [n['name']]
+                merge(folder(parent, n['name'], sub), n['children'], sub)
+                continue
+            ident = guid(key + [None, n['url']])
+            if ident in by_guid:
+                continue
+            next_id += 1
+            leaf = {'type': 'url', 'url': n['url'], 'name': n['name'], 'date_added': n.get('added') or now,
+                    'id': str(next_id), 'guid': ident}
+            parent.append(leaf)
+            by_guid[ident] = leaf
+            added += 1
+
+    bar, other = roots['bookmark_bar']['children'], roots['other']['children']
+    def known(branch):
+        return any(guid([branch] + ([None, n['url']] if 'url' in n else [n['name']])) in by_guid
+                   for n in tree[branch])
+    if guid([]) in by_guid or (any(roots[k]['children'] for k in root_names) and not (known('bar') or known('other'))):
+        bar = folder(bar, 'Uvezeno iz ' + src['label'], [])
         if tree['other']:
-            kids.append({'type': 'folder', 'name': 'Ostali bookmarksi', 'date_added': now, 'date_modified': '0',
-                         'children': [to_chromium(n) for n in tree['other']]})
-        bar = data['roots']['bookmark_bar']['children']
-        folder = {'type': 'folder', 'name': name, 'date_added': now, 'date_modified': now, 'children': kids}
-        for i, n in enumerate(bar):
-            if n.get('type') == 'folder' and n.get('name') == name:
-                bar[i] = folder
-                break
-        else:
-            bar.append(folder)
-        where = 'folder "%s" na traci' % name
-
-    counter = [0]
-
-    def renum(n):
-        counter[0] += 1
-        n['id'] = str(counter[0])
-        for c in n.get('children') or []:
-            renum(c)
-
-    for k in root_names:
-        renum(data['roots'][k])
-    data.pop('checksum', None)
-    with open(path, 'w', encoding='utf-8') as f:
-        json.dump(data, f, indent=3, ensure_ascii=False)
-    try:
-        os.remove(os.path.join(ice, 'Bookmarks.bak'))
-    except OSError:
-        pass
-    return '%d bookmarksa (%s)' % (total, where)
+            other = folder(bar, 'Ostali bookmarksi', ['other'])
+    merge(bar, tree['bar'], ['bar'])
+    merge(other, tree['other'], ['other'])
+    if added:
+        data.pop('checksum', None)
+        write_json_atomic(path, data)
+    return 'Dodano %d novih oznaka od %d' % (added, total)
 
 
 # ---------- Historija ----------
@@ -520,8 +554,7 @@ def import_settings(src, ice):
                 merged = dict(hosts)
                 merged.update(z.get(part) if isinstance(z.get(part), dict) else {})
                 z[part] = merged
-    with open(path, 'w', encoding='utf-8') as f:
-        json.dump(ip, f, ensure_ascii=False)
+    write_json_atomic(path, ip)
     return '%d dozvola po stranicama, zoom' % n
 
 
@@ -533,16 +566,15 @@ def import_browser(source_id, what=None, log=lambda *_: None):
     src = next((s for s in sources() if s['id'] == source_id), None)
     if not src:
         raise RuntimeError('Izvorni browser nije pronađen.')
-    todo = [k for k in ALL if k in src['can'] and (not what or k in what)]
+    todo = [k for k in ALL if k in src['can'] and (what is None or k in what)]
     if not todo:
         raise RuntimeError('Ništa nije odabrano za uvoz.')
     ice = os.path.join(PROFILE, 'Default')
     if not os.path.isdir(ice):
         raise RuntimeError('Ice profil ne postoji (%s). Pokreni Ice jednom pa ponovi.' % ice)
     # Rezervna kopija svega što se mijenja
-    backup = os.path.join(PROFILE, 'backup-uvoz-' + time.strftime('%Y-%m-%dT%H-%M-%S'))
-    os.makedirs(backup, exist_ok=True)
-    for f in ('Bookmarks', 'History', 'History-wal', 'Login Data', 'Preferences'):
+    backup = tempfile.mkdtemp(prefix='backup-uvoz-' + time.strftime('%Y-%m-%dT%H-%M-%S-'), dir=PROFILE)
+    for f in ('Bookmarks', 'Bookmarks.bak', 'History', 'History-wal', 'Login Data', 'Login Data-wal', 'Preferences'):
         if os.path.isfile(os.path.join(ice, f)):
             shutil.copy2(os.path.join(ice, f), os.path.join(backup, f))
     report = {}
@@ -593,7 +625,7 @@ def restart_import():
         try:
             r = import_browser(job.get('source'), job.get('what'))
             out.update(label=r['label'], report=r['report'], backup=r['backup'])
-            if not r['report'].get('bookmarks', 'GREŠKA').startswith(('GREŠKA', 'nema')):
+            if not r['report'].get('bookmarks', 'GREŠKA').startswith(('GREŠKA', 'nema', 'Dodano 0 ')):
                 show_bookmark_bar()
         except Exception as e:
             out['error'] = str(e)
@@ -611,8 +643,7 @@ def show_bookmark_bar():
     p = read_json(path, None)
     if isinstance(p, dict):
         p.setdefault('bookmark_bar', {})['show_on_all_tabs'] = True
-        with open(path, 'w', encoding='utf-8') as f:
-            json.dump(p, f, ensure_ascii=False)
+        write_json_atomic(path, p)
 
 
 # ---------- Popravka profila poslije instalacije novog paketa ----------
@@ -640,18 +671,19 @@ def repair_profile():
         return  # Ice već radi s ovim profilom: sljedeći put
     path = os.path.join(PROFILE, 'Default', 'Preferences')
     p = read_json(path, None)
-    if isinstance(p, dict):
-        root = os.path.realpath(ADDONS_DIR) + os.sep
-        n = 0
-        for e in ((p.get('extensions') or {}).get('settings') or {}).values():
-            if isinstance(e, dict) and os.path.realpath(str(e.get('path') or '')).startswith(root):
-                if e.pop('service_worker_registration_info', None) is not None:
-                    n += 1
-        if n:
-            tmp = path + '.ice-tmp'
-            with open(tmp, 'w', encoding='utf-8') as f:
-                json.dump(p, f, ensure_ascii=False)
-            os.replace(tmp, path)
+    if not isinstance(p, dict):
+        return
+    root = os.path.realpath(ADDONS_DIR) + os.sep
+    n = 0
+    for e in ((p.get('extensions') or {}).get('settings') or {}).values():
+        if isinstance(e, dict) and os.path.realpath(str(e.get('path') or '')).startswith(root):
+            if e.pop('service_worker_registration_info', None) is not None:
+                n += 1
+    if n:
+        tmp = path + '.ice-tmp'
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(p, f, ensure_ascii=False)
+        os.replace(tmp, path)
     try:
         os.makedirs(PROFILE, exist_ok=True)
         with open(marker, 'w', encoding='utf-8') as f:
@@ -676,7 +708,7 @@ def host():
         cmd = msg.get('cmd')
         if cmd == 'list':
             # putanje ključeva i sl. ne idu u dodatak, samo id, naziv i šta se može uvesti
-            send({'ok': True, 'sources': [{'id': s['id'], 'label': s['label'], 'can': s['can']} for s in sources()],
+            send({'ok': True, 'sources': [{'id': s['id'], 'label': s['label'], 'browser': s['browser'], 'can': s['can']} for s in sources()],
                   'last': read_json(LAST, None)})
         elif cmd == 'start':
             src = next((s for s in sources() if s['id'] == msg.get('source')), None)

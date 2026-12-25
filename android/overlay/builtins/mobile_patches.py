@@ -206,3 +206,55 @@ FILES = {
 })();
 """,
 }
+
+# Video Sniffer 1.7.0. The Python helper and yt-dlp are desktop software.
+# Only adapt the temporary Android staging copy. Keep copy-command controls
+# available for people who paste them on another device.
+def adapt_sniffer(stage):
+    import json
+    from pathlib import Path
+    root = Path(stage) / 'own-extensions/video-sniffer'
+    if json.loads((root / 'manifest.json').read_text(encoding='utf-8'))['version'] != '1.7.0':
+        raise ValueError('Review mobile compatibility for the new Video Sniffer version')
+
+    def edit(file, changes):
+        path = root / file
+        text = path.read_text(encoding='utf-8')
+        for start, end, replacement in changes:
+            if text.count(start) != 1 or (end and text.count(end) != 1):
+                raise ValueError(f'Unexpected Video Sniffer source in {file}: {start}')
+            a = text.index(start)
+            b = text.index(end, a) if end else a + len(start)
+            text = text[:a] + replacement + text[b:]
+        path.write_text(text, encoding='utf-8')
+
+    edit('popup.js', [
+        ('// Optional local helper', 'function fileName(it)', ''),
+        ('function runBtn(getBody)', 'function youtubeId(url)', ''),
+        ('    // No direct stream for this quality', "    buttons.push(btn('yt-dlp'", ''),
+        ('    if (helper) buttons.push(runBtn', '    box.append(variantRow(label, buttons));', ''),
+        ('  if (helper) actions.append(runBtn', '  el.append(top, meta, actions);', ''),
+        ("  const ping = await helperCall('/ping')", '  render();\n  document.getElementById(\'best\')',
+         "  document.getElementById('helper').textContent = 'Na Androidu yt-dlp samo kopira naredbu za računar.';\n"),
+        ('yt-dlp works for any quality.', '', 'Only direct streams are available on Android.'),
+    ])
+    edit('background.js', [
+        ('// YouTube often gives the page', 'async function ytDirect(tab, sender)',
+         'async function ytBest(tab, sender) { return ytDirect(tab, sender); }\n\n'),
+        ("  if (msg.mode === 'ythelper')", "  if (msg.mode === 'ytmerge')", ''),
+        ('  await ensureOffscreen();', '', """  if (!chrome.offscreen?.createDocument || !chrome.runtime.getContexts) {
+    // Older Android builds have no offscreen documents. Leave the download
+    // running in the bundled downloader page for formats supported there.
+    if (job.mode !== 'file' && job.mode !== 'hls') {
+      throw new Error('Ova verzija Icea ne podržava spajanje odvojenih zapisa.');
+    }
+    const query = new URLSearchParams({ mode: job.mode, url: job.url, name: job.name || 'video',
+                                       page: job.page || '', ext: job.ext || 'mp4' });
+    await chrome.tabs.create({ url: chrome.runtime.getURL('downloader.html?' + query) });
+    return;
+  }
+  await ensureOffscreen();"""),
+    ])
+    edit('popup.html', [('<head>', '', '<head>\n  <meta name="viewport" content="width=device-width, initial-scale=1">')])
+    edit('popup.css', [('width: 420px;', '', 'width: 420px; max-width: 100vw;'),
+                       ('.variant { display: flex;', '', '.variant { display: flex; flex-wrap: wrap;')])

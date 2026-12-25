@@ -44,9 +44,10 @@ for d in sorted(os.listdir(os.path.join(repo, 'android/overlay/addons'))):
     ADDONS[d] = 'android/overlay/addons/' + d
 for name, src in ADDONS.items():
     shutil.copytree(os.path.join(repo, src), os.path.join(stage, src),
-                    ignore=shutil.ignore_patterns('node_modules'))
+                    ignore=shutil.ignore_patterns('node_modules', '__pycache__', *(['helper', 'sites.js'] if name == 'video-sniffer' else [])))
 spec2 = importlib.util.spec_from_file_location('mobile_patches', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mobile_patches.py'))
 mp = importlib.util.module_from_spec(spec2); spec2.loader.exec_module(mp)
+mp.adapt_sniffer(stage)
 for rel, changes in mp.PATCHES.items():
     f = os.path.join(stage, rel)
     text = open(f, encoding='utf-8').read()

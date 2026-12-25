@@ -1,0 +1,41 @@
+"""Check the real pinned UC inputs and, optionally, pristine Chromium sources."""
+import hashlib
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import shutil
+m=runpy.run_path(str(Path(__file__).resolve().parents[1]/'tools/prepare-native-sync.py'))
+with tempfile.TemporaryDirectory() as t:
+    src=Path(sys.argv[1]).resolve()
+    root=Path(t)/'uc'
+    (root/'patches').mkdir(parents=True)
+    for f in ('chromium_version.txt','revision.txt','patches/series','domain_substitution.list'):
+        shutil.copyfile(src/f,root/f)
+    pref='patches/core/ungoogled-chromium/remove-unused-preferences-fields.patch'
+    (root/pref).parent.mkdir(parents=True)
+    shutil.copyfile(src/pref,root/pref)
+    m['prepare'](root)
+    m['prepare'](root)
+    listing=(root/'patches/series').read_text().splitlines()
+    assert not set(listing).intersection(m['SKIP'])
+    assert len(listing)==len((src/'patches/series').read_text().splitlines())-4
+    domains=(root/'domain_substitution.list').read_text().splitlines()
+    assert 'components/sync/base/sync_util.h' not in domains
+    assert 'google_apis/gaia/gaia_urls.cc' not in domains
+    assert 'google_apis/drive/drive_api_url_generator.cc' in domains
+    if len(sys.argv)>2:
+        pinned=Path(sys.argv[2]).resolve()
+        for f in ('disable-gaia.patch','disable-gcm.patch'):
+            p=src/'patches/core/ungoogled-chromium'/f
+            subprocess.run(['patch','--batch','--dry-run','-p1','-i',str(p)],cwd=pinned,check=True)
+        for f in ['components/sync/base/sync_util.h','google_apis/gaia/gaia_auth_fetcher.cc','components/signin/public/base/signin_pref_names.h','chrome/browser/signin/account_consistency_mode_manager.cc']:
+            assert (pinned/f).is_file() and f not in domains
+        assert 'https://clients4.google.com/chrome-sync"' in (pinned/'components/sync/base/sync_util.h').read_text()
+        assert 'HasOAuthClientConfigured' in (pinned/'chrome/browser/signin/account_consistency_mode_manager.cc').read_text()
+    (root/'patches/series').write_text('unexpected')
+    try:m['prepare'](root)
+    except ValueError:pass
+    else:raise AssertionError('Changed tree accepted')
+    print('PASS: native input selection, domain scope, revision and drift checks')

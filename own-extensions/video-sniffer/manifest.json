@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Video Sniffer",
-  "version": "1.2.4",
+  "version": "1.7.0",
   "description": "Detects videos (HLS, DASH, MP4, WebM...) by watching network traffic, page scripts, players and the DOM.",
   "permissions": [
     "webRequest",
@@ -9,13 +9,14 @@
     "downloads",
     "storage",
     "tabs",
-    "declarativeNetRequest"
+    "declarativeNetRequest",
+    "offscreen"
   ],
   "host_permissions": [
     "<all_urls>"
   ],
   "background": {
-    "service_worker": "background.js"
+    "service_worker": "sw-boot.js"
   },
   "action": {
     "default_title": "Video Sniffer",
@@ -38,40 +39,32 @@
         "<all_urls>"
       ],
       "js": [
+        "quick.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": true
+    },
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
         "inject.js"
       ],
       "run_at": "document_start",
       "all_frames": true,
       "match_about_blank": true,
       "world": "MAIN"
-    },
+    }
+  ],
+  "web_accessible_resources": [
     {
+      "resources": [
+        "fbesuit.js"
+      ],
       "matches": [
-        "*://twitcasting.tv/*",
-        "*://*.twitcasting.tv/*",
-        "*://kick.com/*",
-        "*://*.kick.com/*",
-        "*://chaturbate.com/*",
-        "*://*.chaturbate.com/*",
-        "*://chaturbate.eu/*",
-        "*://*.chaturbate.eu/*",
-        "*://chaturbate.global/*",
-        "*://*.chaturbate.global/*",
-        "*://canva.com/*",
-        "*://*.canva.com/*",
-        "*://ok.ru/*",
-        "*://*.ok.ru/*",
-        "*://vk.com/*",
-        "*://*.vk.com/*",
-        "*://vk.ru/*",
-        "*://*.vk.ru/*",
-        "*://vkvideo.ru/*",
-        "*://*.vkvideo.ru/*"
-      ],
-      "js": [
-        "sites.js"
-      ],
-      "run_at": "document_idle"
+        "https://*.facebook.com/*"
+      ]
     }
   ]
 }

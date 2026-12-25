@@ -40,14 +40,24 @@
     for (const m of t.match(URL_RE) || []) report(m, source);
   }
 
+  // Facebook/Instagram replies are passed to quick.js (the one-click button looks the video up in them).
+  const CAP = /\/api\/graphql|\/graphql\/query|\/api\/v1\/|\/ajax\/|\/graphql\/|\/_puppy\/|\/_napi\//;
+  const capture = (url, text) => {
+    try {
+      if (/(^|\.)(facebook|instagram)\.com$/.test(location.hostname) && CAP.test(url) && text) window.postMessage({ __vsniffer: 2, url, text }, '*');
+    } catch {}
+  };
+
   // fetch: request URL + any URL found in text/JSON responses (weak: API replies list many unrelated videos).
   const origFetch = window.fetch;
   window.fetch = function (...args) {
     const p = origFetch.apply(this, args);
     try {
       const input = args[0];
-      report(typeof input === 'string' ? input : input?.url || String(input), 'fetch');
+      const reqUrl = typeof input === 'string' ? input : input?.url || String(input);
+      report(reqUrl, 'fetch');
       p.then((r) => {
+        if (CAP.test(reqUrl)) r.clone().text().then((t) => capture(reqUrl, t)).catch(() => {});
         const ct = r.headers.get('content-type') || '';
         const len = Number(r.headers.get('content-length')) || 0;
         if (len < MAX_SCAN && /json|text|javascript|xml/i.test(ct)) {
@@ -64,7 +74,10 @@
       report(String(url), 'xhr');
       this.addEventListener('load', () => {
         try {
-          if (this.responseType === '' || this.responseType === 'text') scanText(this.responseText, 'xhr response');
+          if (this.responseType === '' || this.responseType === 'text') {
+            scanText(this.responseText, 'xhr response');
+            capture(String(url), this.responseText);
+          }
         } catch {}
       });
     } catch {}
@@ -121,21 +134,20 @@
     if (!/(^|\.)youtube\.com$/.test(location.hostname)) return;
     const here = new URL(location.href);
     const wanted = here.searchParams.get('v') || here.pathname.match(/^\/shorts\/([\w-]+)/)?.[1];
-    if (!wanted) return;
-    // Shorts play in their own player (#shorts-player); take the player that holds THIS video.
-    let pr = null;
-    for (const pid of ['shorts-player', 'movie_player']) {
+    // Watch pages use #movie_player, Shorts use #shorts-player (and several players exist while scrolling):
+    // take the one that is playing the video named in the address.
+    let pr;
+    for (const el of [document.getElementById('movie_player'), document.getElementById('shorts-player'), ...document.querySelectorAll('.html5-video-player')]) {
       try {
-        const r = document.getElementById(pid)?.getPlayerResponse?.();
+        const r = el?.getPlayerResponse?.();
         if (r?.videoDetails?.videoId === wanted) {
           pr = r;
           break;
         }
       } catch {}
     }
-    // No player data for this video (yet): the id from the address is enough to ask for the streams, as VDH does.
-    if (!pr) pr = { videoDetails: { videoId: wanted, title: document.title.replace(/ - YouTube$/, '') } };
-    const id = wanted;
+    const id = pr?.videoDetails?.videoId;
+    if (!id || id !== wanted) return;
     const sd = pr.streamingData || {};
     const formats = [...(sd.adaptiveFormats || []), ...(sd.formats || [])]
       .filter((f) => f.qualityLabel)
@@ -148,45 +160,65 @@
         bitrate: f.bitrate || 0,
       }));
     const sig = `${id}:${formats.length}`;
-    let sts;
-    try {
-      sts = window.ytcfg?.get?.('STS');
-    } catch {}
-    const info = { id, title: pr.videoDetails.title || '', formats, sts };
+    const info = { id, title: pr.videoDetails.title || '', formats };
+    const cached = streamsCache?.id === id ? streamsCache.streams : null;
     if (sig !== lastYoutube) {
       lastYoutube = sig;
-      // The direct streams are requested by content.js (isolated world), the way Video DownloadHelper does it:
-      // a request made from the page goes through whatever other extensions (ad blockers) did to fetch / JSON.
-      window.postMessage({ __vsniffer: 1, items: [], youtube: info }, '*');
+      // Streams found earlier are always resent: a post without them would erase them in the popup.
+      window.postMessage({ __vsniffer: 1, items: [], youtube: cached ? { ...info, streams: cached } : info }, '*');
     }
+    if (!cached) fetchStreams(info);
   }
 
-
-  // Vimeo: the player keeps its configuration in window.playerConfig; the HLS / DASH manifests and the plain mp4 files are
-  // listed there before anything is played (the method Video DownloadHelper uses).
-  let vimeoDone = '';
-  function scanVimeo(tries = 0) {
-    if (!/(^|\.)vimeo\.com$/.test(location.hostname) || !/(?<![a-z0-9])\d{5,}/i.test(location.href)) return;
-    let cfg;
+  // The web player gets no file URLs from YouTube any more, so the streams are requested the way
+  // YouTube's visionOS app does it (the iOS client's URLs stalled after ~28 MB; VDH uses this one).
+  // Direct mp4 video + audio URLs come back; the downloader merges them.
+  // EXPERIMENTAL: if this stops working, restore the video-sniffer-STABILNO backup.
+  const YT_CLIENT = {
+    clientName: 'VISIONOS',
+    clientVersion: '1.02',
+    deviceMake: 'Apple',
+    deviceModel: 'RealityDevice17,1',
+    osName: 'visionOS',
+    osVersion: '26.5.23O471',
+    hl: 'en',
+    gl: 'US',
+  };
+  let streamsCache = null; // { id, streams } once the direct streams of a video were found
+  let streamsBusy = false;
+  let streamTries = 0;
+  let streamsTriesFor = '';
+  async function fetchStreams(info) {
+    if (streamsTriesFor !== info.id) {
+      streamsTriesFor = info.id;
+      streamTries = 0;
+    }
+    if (streamsBusy || streamTries >= 4) return;
+    streamsBusy = true;
+    streamTries++;
     try {
-      cfg = window.playerConfig;
-    } catch {}
-    const files = cfg?.request?.files;
-    if (!files) {
-      if (tries < 8) setTimeout(() => scanVimeo(tries + 1), 1000 * (tries + 1));
-      return;
+      const key = window.ytcfg?.get?.('INNERTUBE_API_KEY');
+      const r = await fetch(`/youtubei/v1/player?prettyPrint=false${key ? `&key=${key}` : ''}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-youtube-client-name': '101', 'x-youtube-client-version': YT_CLIENT.clientVersion },
+        body: JSON.stringify({ context: { client: YT_CLIENT }, videoId: info.id, contentCheckOk: true, racyCheckOk: true }),
+      });
+      const sd = (await r.json()).streamingData || {};
+      const all = [...(sd.formats || []), ...(sd.adaptiveFormats || [])].filter((f) => f.url);
+      const pick = (f) => ({ itag: f.itag, height: f.height || 0, fps: f.fps || 0, size: Number(f.contentLength) || 0, url: f.url });
+      const video = all.filter((f) => /^video\/mp4/.test(f.mimeType) && f.qualityLabel && !f.audioQuality).map(pick);
+      const muxed = all.filter((f) => /^video\/mp4/.test(f.mimeType) && f.qualityLabel && f.audioQuality).map(pick);
+      const audio = all.filter((f) => /^audio\/mp4/.test(f.mimeType)).sort((a, b) => b.bitrate - a.bitrate)[0];
+      if (!video.length && !muxed.length) return;
+      const streams = { video, muxed, audio: audio ? pick(audio) : null };
+      streamsCache = { id: info.id, streams };
+      window.postMessage({ __vsniffer: 1, items: [], youtube: { ...info, streams } }, '*');
+    } catch {
+      // retried on a later scan
+    } finally {
+      streamsBusy = false;
     }
-    const sig = String(cfg.video?.id || location.href);
-    if (sig === vimeoDone) return;
-    vimeoDone = sig;
-    for (const k of ['hls', 'dash']) {
-      const f = files[k];
-      const u = f?.cdns?.[f.default_cdn]?.url || Object.values(f?.cdns || {})[0]?.url;
-      if (u) report(u, 'site', true);
-    }
-    for (const pf of files.progressive || []) if (pf?.url) report(pf.url, 'site', true);
   }
-  scanVimeo();
 
   document.addEventListener('yt-navigate-finish', () => {
     setTimeout(scanYouTube, 500);

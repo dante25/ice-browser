@@ -7,6 +7,7 @@ const page = params.get('page');
 const baseName = (params.get('name') || 'video').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 100);
 const mode = params.get('mode');
 const fileExt = params.get('ext') || 'mp4';
+const FILE_LIMIT = 1e9;
 
 const $ = (id) => document.getElementById(id);
 const status = (t) => ($('status').textContent = t);
@@ -32,7 +33,7 @@ async function setReferer() {
             { header: 'Origin', operation: 'set', value: new URL(page).origin },
           ],
         },
-        condition: { resourceTypes: ['xmlhttprequest', 'other'], initiatorDomains: [chrome.runtime.id] },
+        condition: { resourceTypes: ['xmlhttprequest'], initiatorDomains: [chrome.runtime.id], excludedRequestDomains: ['127.0.0.1', 'localhost'] },
       },
     ],
   });
@@ -174,66 +175,46 @@ async function start() {
   $('cancel').hidden = true;
 }
 
-// Single file (mp4, webm...): fetched here with the page's Referer/Origin (the browser's own downloads
-// can't send them), written straight to a temporary file on disk (origin private file system: no size
-// limit, nothing held in memory), then saved to Downloads and the temporary file removed.
+// Single file (mp4, webm...): fetched here with the page's Referer/Origin, then saved via downloads.
 async function downloadFile() {
   await setReferer();
+  const r = await fetch(srcUrl, { credentials: 'include', signal: abort.signal });
+  if (!r.ok) throw new Error(`HTTP ${r.status}: the server refused the request`);
+  const total = Number(r.headers.get('content-length')) || 0;
+  if (total > FILE_LIMIT) {
+    await r.body.cancel();
+    throw new Error('File is larger than 1 GB; use the yt-dlp button in the popup instead.');
+  }
   $('controls').hidden = false;
   $('start').hidden = true;
   $('cancel').hidden = false;
   $('bar').hidden = false;
-  status('Starting download…');
-  const root = await navigator.storage.getDirectory();
-  for await (const name of root.keys()) if (name.startsWith('vs-') && name.endsWith('.part')) await root.removeEntry(name).catch(() => {});
-  const tmpName = `vs-${Date.now()}.part`;
-  const fh = await root.getFileHandle(tmpName, { create: true });
-  let writer = await fh.createWritable();
-  let blobUrl = '';
-  try {
-    const r = await fetch(srcUrl, { credentials: 'include', signal: abort.signal });
-    if (!r.ok) throw new Error(`HTTP ${r.status}: the server refused the request`);
-    const total = Number(r.headers.get('content-length')) || 0;
-    $('bar').max = total || 1;
-    let got = 0;
-    const t0 = performance.now();
-    const reader = r.body.getReader();
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      await writer.write(value);
-      got += value.length;
-      if (total) $('bar').value = got;
-      const mbps = got / 1e6 / ((performance.now() - t0) / 1000);
-      status(`Downloading ${(got / 1e6).toFixed(1)}${total ? ' / ' + (total / 1e6).toFixed(1) : ''} MB · ${mbps.toFixed(1)} MB/s`);
-    }
-    await writer.close();
-    writer = null;
-    status('Saving to Downloads…');
-    blobUrl = URL.createObjectURL(await fh.getFile());
-    const id = await chrome.downloads.download({ url: blobUrl, filename: `${baseName}.${fileExt}`, conflictAction: 'uniquify', saveAs: false });
-    for (;;) {
-      await new Promise((res) => setTimeout(res, 700));
-      const [d] = await chrome.downloads.search({ id });
-      if (!d || d.state === 'complete') break;
-      if (d.state === 'interrupted') throw new Error(`Saving failed: ${d.error}`);
-    }
-  } finally {
-    if (writer) await writer.abort().catch(() => {});
-    if (blobUrl) URL.revokeObjectURL(blobUrl);
-    await root.removeEntry(tmpName).catch(() => {});
+  $('bar').max = total || 1;
+
+  const parts = [];
+  let got = 0;
+  const reader = r.body.getReader();
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    parts.push(value);
+    got += value.length;
+    if (total) $('bar').value = got;
+    status(`Downloading ${(got / 1e6).toFixed(1)}${total ? ' / ' + (total / 1e6).toFixed(1) : ''} MB`);
   }
-  $('bar').value = $('bar').max;
+  const blobUrl = URL.createObjectURL(new Blob(parts, { type: r.headers.get('content-type') || 'video/mp4' }));
+  await chrome.downloads.download({ url: blobUrl, filename: `${baseName}.${fileExt}`, conflictAction: 'uniquify' });
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
   $('cancel').hidden = true;
   status('Done. Saved to your Downloads folder.');
 }
 
 // YouTube: separate video and audio mp4 streams, fetched in ranges and merged into one file.
-// googlevideo expects the client the URLs were issued for: inject.js passes that client's User-Agent (ua); visionOS is the default.
+// googlevideo expects the client the URLs were issued for (visionOS, as in inject.js).
 const YT_UA = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 15_7_3) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15';
 const CHUNK = 9.5e6;
-const IDLE_MS = 15000;
-const MAX_TRIES = 6;
+const IDLE_MS = 20000;
+const MERGE_LIMIT = 1.5e9;
 
 async function downloadMerge() {
   const streams = [
@@ -242,6 +223,7 @@ async function downloadMerge() {
   ];
   if (streams.some((s) => !s.size)) throw new Error('YouTube did not report the stream size; use yt-dlp instead.');
   const total = streams.reduce((n, s) => n + s.size, 0);
+  if (total > MERGE_LIMIT) throw new Error('Larger than 1.5 GB; use yt-dlp instead.');
 
   await setReferer();
   await chrome.declarativeNetRequest.updateSessionRules({
@@ -250,7 +232,7 @@ async function downloadMerge() {
       {
         id: 3,
         priority: 3,
-        action: { type: 'modifyHeaders', requestHeaders: [{ header: 'User-Agent', operation: 'set', value: params.get('ua') || YT_UA }] },
+        action: { type: 'modifyHeaders', requestHeaders: [{ header: 'User-Agent', operation: 'set', value: YT_UA }] },
         condition: { requestDomains: ['googlevideo.com'], resourceTypes: ['xmlhttprequest'], initiatorDomains: [chrome.runtime.id] },
       },
     ],
@@ -261,127 +243,76 @@ async function downloadMerge() {
   $('bar').hidden = false;
   $('bar').max = total;
 
-  // Progress per stream, shown every second together with how long no data has arrived, so a
-  // stall is visible (and its cause can be told apart: no data vs. a frozen page).
   let got = 0;
   const t0 = performance.now();
-  const info = streams.map((s, i) => ({ name: streams.length > 1 ? (i ? 'audio' : 'video') : 'video', got: 0, size: s.size, last: performance.now(), attempt: 0, ctl: null, done: false }));
   const show = () => {
     $('bar').value = got;
-    const now = performance.now();
-    const mbps = got / 1e6 / ((now - t0) / 1000);
-    const parts = info.map((x) => {
-      let t = `${x.name} ${(x.got / 1e6).toFixed(1)}/${(x.size / 1e6).toFixed(1)} MB`;
-      if (!x.done) {
-        const quiet = Math.floor((now - x.last) / 1000);
-        if (quiet >= 3) t += ` (no data ${quiet} s)`;
-        if (x.attempt > 1) t += ` [try ${x.attempt}/${MAX_TRIES}]`;
-      } else t += ' ✓';
-      return t;
-    });
-    status(`Downloading ${(got / 1e6).toFixed(1)} / ${(total / 1e6).toFixed(1)} MB · ${mbps.toFixed(1)} MB/s — ${parts.join(' · ')}`);
+    const mbps = got / 1e6 / ((performance.now() - t0) / 1000);
+    status(`Downloading ${(got / 1e6).toFixed(1)} / ${(total / 1e6).toFixed(1)} MB · ${mbps.toFixed(1)} MB/s`);
   };
-  // Watchdog: a range that gets no data for IDLE_MS is aborted and retried from where it stopped.
-  const tick = setInterval(() => {
-    const now = performance.now();
-    for (const x of info) if (!x.done && x.ctl && now - x.last > IDLE_MS) x.ctl.abort();
-    show();
-  }, 1000);
 
-  // One range request; a retry continues from the last byte received instead of starting the chunk again.
-  const fetchRange = async (x, url, from, to) => {
-    const out = new Uint8Array(to - from + 1);
-    let part = 0;
+  // One range request. If no data arrives for IDLE_MS it is retried: YouTube sometimes leaves a
+  // connection hanging, which used to freeze the download for good.
+  const fetchRange = async (url, from, to) => {
     for (let attempt = 1; ; attempt++) {
-      x.attempt = attempt;
       const ctl = new AbortController();
-      x.ctl = ctl;
-      x.last = performance.now();
       const stop = () => ctl.abort();
       abort.signal.addEventListener('abort', stop, { once: true });
-      let reader;
+      let idle;
+      const bump = () => {
+        clearTimeout(idle);
+        idle = setTimeout(() => ctl.abort(), IDLE_MS);
+      };
+      let part = 0;
       try {
+        bump();
         const u = new URL(url);
-        u.searchParams.set('range', `${from + part}-${to}`);
+        u.searchParams.set('range', `${from}-${to}`);
         const r = await fetch(u, { signal: ctl.signal });
         if (!r.ok) {
           const err = new Error(`HTTP ${r.status}: YouTube refused the download`);
-          err.fatal = r.status !== 503 && r.status !== 500;
+          err.fatal = true;
           throw err;
         }
-        reader = r.body.getReader();
+        const out = new Uint8Array(to - from + 1);
+        const reader = r.body.getReader();
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
-          x.last = performance.now();
-          const n = Math.min(value.length, out.length - part);
-          out.set(n === value.length ? value : value.subarray(0, n), part);
-          part += n;
-          x.got += n;
-          got += n;
-          if (part >= out.length) break;
+          bump();
+          out.set(value, part);
+          part += value.length;
+          got += value.length;
+          show();
         }
-        if (part !== out.length) throw new Error('connection closed early');
-        reader.cancel().catch(() => {});
+        if (part !== out.length) throw new Error('Incomplete chunk');
         return out;
       } catch (e) {
-        if (reader) reader.cancel().catch(() => {});
+        got -= part;
         if (abort.signal.aborted || e.fatal) throw e;
-        if (attempt >= MAX_TRIES) throw new Error(`YouTube stopped sending the ${x.name} at ${(x.got / 1e6).toFixed(1)} MB (${MAX_TRIES} attempts): ${e.message}`);
-        await new Promise((res) => setTimeout(res, 1000 * attempt));
+        if (attempt >= 3) throw new Error(`YouTube stopped sending data at ${(got / 1e6).toFixed(1)} MB (3 attempts): ${e.message}`);
+        status(`Connection stalled at ${(got / 1e6).toFixed(1)} MB, retrying (${attempt}/3)…`);
       } finally {
+        clearTimeout(idle);
         abort.signal.removeEventListener('abort', stop);
-        x.ctl = null;
       }
     }
   };
 
-  // Each stream goes to its own temporary file on disk (origin private file system): no size limit.
-  const root = await navigator.storage.getDirectory();
-  for await (const name of root.keys()) if (name.startsWith('vs-') && name.endsWith('.part')) await root.removeEntry(name).catch(() => {});
-  const stamp = Date.now();
-  const tmpNames = streams.map((_, i) => `vs-${stamp}-${i}.part`);
-  const fetchAll = async ({ url, size }, i) => {
-    const x = info[i];
-    const fh = await root.getFileHandle(tmpNames[i], { create: true });
-    const w = await fh.createWritable();
-    try {
-      for (let from = 0; from < size; from += CHUNK) {
-        const to = Math.min(from + CHUNK, size) - 1;
-        await w.write(await fetchRange(x, url, from, to));
-      }
-      await w.close();
-    } catch (e) {
-      await w.abort().catch(() => {});
-      throw e;
+  const fetchAll = async ({ url, size }) => {
+    const out = new Uint8Array(size);
+    for (let from = 0; from < size; from += CHUNK) {
+      const to = Math.min(from + CHUNK, size) - 1;
+      out.set(await fetchRange(url, from, to), from);
     }
-    x.done = true;
-    return fh.getFile();
+    return out;
   };
-  let blobUrl = '';
-  try {
-    let files;
-    try {
-      files = await Promise.all(streams.map(fetchAll));
-    } finally {
-      clearInterval(tick);
-    }
-    show();
-    status('Merging video and audio…');
-    const blob = files.length > 1 ? await mergeFmp4Files(files[0], files[1]) : files[0];
-    blobUrl = URL.createObjectURL(blob);
-    status('Saving to Downloads…');
-    const id = await chrome.downloads.download({ url: blobUrl, filename: `${baseName}.mp4`, conflictAction: 'uniquify' });
-    for (;;) {
-      await new Promise((res) => setTimeout(res, 700));
-      const [d] = await chrome.downloads.search({ id });
-      if (!d || d.state === 'complete') break;
-      if (d.state === 'interrupted') throw new Error(`Saving failed: ${d.error}`);
-    }
-  } finally {
-    if (blobUrl) URL.revokeObjectURL(blobUrl);
-    for (const n of tmpNames) await root.removeEntry(n).catch(() => {});
-  }
+  const [video, audio] = await Promise.all(streams.map(fetchAll));
+  status('Merging video and audio…');
+  const blob = audio ? mergeFmp4(video, audio) : new Blob([video], { type: 'video/mp4' });
+  const blobUrl = URL.createObjectURL(blob);
+  await chrome.downloads.download({ url: blobUrl, filename: `${baseName}.mp4`, conflictAction: 'uniquify' });
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
   $('cancel').hidden = true;
   status('Done. Saved to your Downloads folder.');
 }

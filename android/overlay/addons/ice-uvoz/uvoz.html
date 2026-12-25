@@ -9,16 +9,22 @@
 <body>
 <h1>Uvoz iz drugog browsera</h1>
 <div id="last" hidden></div>
-
-<h2>Bookmarks</h2>
-<p class="note">U drugom browseru izvezi bookmarks u HTML fajl (Chrome: Bookmarks → ⋮ → Izvezi; Firefox: Bookmarks → Upravljaj → Uvoz i rezervna kopija → Izvezi u HTML), pa ga ovdje odaberi.</p>
-<label class="pick"><input type="file" id="bm" accept=".html,.htm,text/html"> <span>Odaberi HTML fajl…</span></label>
-<p class="note" id="bmNote"></p>
-
-<h2>Lozinke</h2>
-<p class="note">U drugom browseru izvezi lozinke u CSV fajl (Chrome: Upravitelj lozinki → Postavke → Izvezi; Firefox: Lozinke → ⋯ → Izvezi). Uvoz: Ice postavke → Upravitelj lozinki → ⋮ → Uvoz lozinki (CSV).</p>
-
-<p class="note">Podaci se dodaju postojećim, ništa se ne briše.</p>
+<label for="source">Izvor oznaka</label>
+<select id="source">
+<option>Google Chrome</option><option>Firefox</option><option>Brave</option>
+<option>Microsoft Edge</option><option>Opera</option><option>Vivaldi</option><option>Chromium</option><option>Drugi browser</option>
+</select>
+<p class="note" id="guide"></p>
+<p class="note">Android odvaja profile aplikacija. Prenesi HTML izvoz na telefon. Historija i postavke nisu dio tog fajla.</p>
+<label class="pick"><input type="file" id="bm" accept=".html,.htm,text/html"><span>Odaberi HTML fajl</span></label>
+<p class="note" id="bmNote" role="status"></p>
+<button id="go" hidden>Uvezi oznake</button>
+<small>Ice čuva mape i preskače ponovljene adrese unutar iste mape. Postojeće oznake ostaju sačuvane.</small>
+<details>
+<summary>Lozinke u upravitelju lozinki</summary>
+<p>Za automatsko popunjavanje odaberi upravitelja lozinki u Android postavkama. Ako su lozinke već u Google Password Manageru, odaberi njega.</p>
+<p>Za ručni prijenos otvori Ice postavke → Upravitelj lozinki → Uvoz lozinki, ako je dostupan. CSV s lozinkama nakon uvoza ukloni s uređaja.</p>
+</details>
 <script src="uvoz.js"></script>
 </body>
 </html>

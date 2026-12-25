@@ -12,6 +12,11 @@ on:
     paths: ["android/RELEASE"]
   workflow_dispatch:
     inputs:
+      native_sync:
+        description: "Experimental Chromium Sync build · no Google credentials · not a release"
+        required: false
+        default: false
+        type: boolean
       architecture:
         description: "architecture"
         required: true
@@ -38,6 +43,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
+  ICE_NATIVE_SYNC: ${{ inputs.native_sync && '1' || '0' }}
   ARCH: ${{ inputs.architecture || 'arm64' }}
   CHROMIUM_SOURCE_KIND: github
 
@@ -57,7 +63,11 @@ jobs:
           path: ice
       - name: Apply Ice overlay
         shell: bash
-        run: bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+        run: |
+          bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+          if [[ "$ICE_NATIVE_SYNC" == 1 ]]; then
+            python3 ice/android/tools/native-build.py "$GITHUB_WORKSPACE" --ci
+          fi
       - name: Prepare runner
         shell: bash
         env:
@@ -108,7 +118,11 @@ jobs:
           path: ice
       - name: Apply Ice overlay
         shell: bash
-        run: bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+        run: |
+          bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+          if [[ "$ICE_NATIVE_SYNC" == 1 ]]; then
+            python3 ice/android/tools/native-build.py "$GITHUB_WORKSPACE" --ci
+          fi
       # The build copies the workspace over the unpacked build tree: refresh the Ice files in src/
       # (extension assets, generated lists) from this commit; ninja rebuilds only what changed.
       - name: Refresh Ice files in the build tree
@@ -121,8 +135,8 @@ jobs:
           chromium_source: github
           source_run_id: ${{ inputs.source_run_id || '' }}
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ secrets.KEYSTORE_B64 }}
-          keystore_pass: ${{ secrets.KEYSTORE_PASS }}
+          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -161,7 +175,11 @@ jobs:
           path: ice
       - name: Apply Ice overlay
         shell: bash
-        run: bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+        run: |
+          bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+          if [[ "$ICE_NATIVE_SYNC" == 1 ]]; then
+            python3 ice/android/tools/native-build.py "$GITHUB_WORKSPACE" --ci
+          fi
       # The build copies the workspace over the unpacked build tree: refresh the Ice files in src/
       # (extension assets, generated lists) from this commit; ninja rebuilds only what changed.
       - name: Refresh Ice files in the build tree
@@ -173,8 +191,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ secrets.KEYSTORE_B64 }}
-          keystore_pass: ${{ secrets.KEYSTORE_PASS }}
+          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -213,7 +231,11 @@ jobs:
           path: ice
       - name: Apply Ice overlay
         shell: bash
-        run: bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+        run: |
+          bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+          if [[ "$ICE_NATIVE_SYNC" == 1 ]]; then
+            python3 ice/android/tools/native-build.py "$GITHUB_WORKSPACE" --ci
+          fi
       # The build copies the workspace over the unpacked build tree: refresh the Ice files in src/
       # (extension assets, generated lists) from this commit; ninja rebuilds only what changed.
       - name: Refresh Ice files in the build tree
@@ -225,8 +247,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ secrets.KEYSTORE_B64 }}
-          keystore_pass: ${{ secrets.KEYSTORE_PASS }}
+          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -265,7 +287,11 @@ jobs:
           path: ice
       - name: Apply Ice overlay
         shell: bash
-        run: bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+        run: |
+          bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+          if [[ "$ICE_NATIVE_SYNC" == 1 ]]; then
+            python3 ice/android/tools/native-build.py "$GITHUB_WORKSPACE" --ci
+          fi
       # The build copies the workspace over the unpacked build tree: refresh the Ice files in src/
       # (extension assets, generated lists) from this commit; ninja rebuilds only what changed.
       - name: Refresh Ice files in the build tree
@@ -277,8 +303,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ secrets.KEYSTORE_B64 }}
-          keystore_pass: ${{ secrets.KEYSTORE_PASS }}
+          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -317,7 +343,11 @@ jobs:
           path: ice
       - name: Apply Ice overlay
         shell: bash
-        run: bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+        run: |
+          bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+          if [[ "$ICE_NATIVE_SYNC" == 1 ]]; then
+            python3 ice/android/tools/native-build.py "$GITHUB_WORKSPACE" --ci
+          fi
       # The build copies the workspace over the unpacked build tree: refresh the Ice files in src/
       # (extension assets, generated lists) from this commit; ninja rebuilds only what changed.
       - name: Refresh Ice files in the build tree
@@ -329,8 +359,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ secrets.KEYSTORE_B64 }}
-          keystore_pass: ${{ secrets.KEYSTORE_PASS }}
+          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -369,7 +399,11 @@ jobs:
           path: ice
       - name: Apply Ice overlay
         shell: bash
-        run: bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+        run: |
+          bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+          if [[ "$ICE_NATIVE_SYNC" == 1 ]]; then
+            python3 ice/android/tools/native-build.py "$GITHUB_WORKSPACE" --ci
+          fi
       # The build copies the workspace over the unpacked build tree: refresh the Ice files in src/
       # (extension assets, generated lists) from this commit; ninja rebuilds only what changed.
       - name: Refresh Ice files in the build tree
@@ -381,8 +415,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ secrets.KEYSTORE_B64 }}
-          keystore_pass: ${{ secrets.KEYSTORE_PASS }}
+          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -421,7 +455,11 @@ jobs:
           path: ice
       - name: Apply Ice overlay
         shell: bash
-        run: bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+        run: |
+          bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+          if [[ "$ICE_NATIVE_SYNC" == 1 ]]; then
+            python3 ice/android/tools/native-build.py "$GITHUB_WORKSPACE" --ci
+          fi
       # The build copies the workspace over the unpacked build tree: refresh the Ice files in src/
       # (extension assets, generated lists) from this commit; ninja rebuilds only what changed.
       - name: Refresh Ice files in the build tree
@@ -433,8 +471,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ secrets.KEYSTORE_B64 }}
-          keystore_pass: ${{ secrets.KEYSTORE_PASS }}
+          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -473,7 +511,11 @@ jobs:
           path: ice
       - name: Apply Ice overlay
         shell: bash
-        run: bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+        run: |
+          bash ice/android/overlay/apply.sh "$GITHUB_WORKSPACE"
+          if [[ "$ICE_NATIVE_SYNC" == 1 ]]; then
+            python3 ice/android/tools/native-build.py "$GITHUB_WORKSPACE" --ci
+          fi
       # The build copies the workspace over the unpacked build tree: refresh the Ice files in src/
       # (extension assets, generated lists) from this commit; ninja rebuilds only what changed.
       - name: Refresh Ice files in the build tree
@@ -485,8 +527,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ secrets.KEYSTORE_B64 }}
-          keystore_pass: ${{ secrets.KEYSTORE_PASS }}
+          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree

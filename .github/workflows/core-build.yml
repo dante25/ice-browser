@@ -17,6 +17,11 @@ on:
       - "core-build/RELEASE"
   workflow_dispatch:
     inputs:
+      native_sync:
+        description: "Experimental Chromium Sync build · no Google credentials · not a release"
+        required: false
+        default: false
+        type: boolean
       compile_check:
         description: "Early compile check of the C++ files touched by Ice patches (in prep)"
         type: boolean
@@ -26,7 +31,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: ice-core-build
+  group: ice-core-build-${{ inputs.native_sync && 'native' || 'standard' }}
   cancel-in-progress: true
 
 defaults:
@@ -34,9 +39,10 @@ defaults:
     shell: bash
 
 env:
+  ICE_NATIVE_SYNC: ${{ inputs.native_sync && '1' || '0' }}
   ARCH: x86_64
-  ICE_PL_DIR: core-build/.work/portablelinux
-  ICE_DEB_VERSION: 156.0.8078.79-6
+  ICE_PL_DIR: ${{ inputs.native_sync && 'core-build/.work/portablelinux-native-sync' || 'core-build/.work/portablelinux' }}
+  ICE_DEB_VERSION: ${{ inputs.native_sync && '156.0.8078.79-1~ice.sync1' || '156.0.8078.79-6' }}
   ICE_COMPILE_CHECK: ${{ (github.event_name == 'workflow_dispatch' && inputs.compile_check == false) && '0' || '1' }}
 
 jobs:
@@ -49,7 +55,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Clone portablelinux 156.0.8078.79-1 and hook Ice patches
-        run: bash core-build/build.sh setup
+        run: bash core-build/ci-entry.sh setup
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
@@ -219,7 +225,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Clone portablelinux (cache scripts, version files)
-        run: bash core-build/build.sh setup
+        run: bash core-build/ci-entry.sh setup
 
       - name: Download build cache
         uses: actions/download-artifact@v4
@@ -234,12 +240,12 @@ jobs:
         run: ls -la "$ICE_PL_DIR/build/src/out/Default"
 
       - name: Build .deb
-        run: bash core-build/package-deb.sh --dest dist
+        run: bash core-build/ci-entry.sh package
 
       - name: Upload .deb
         uses: actions/upload-artifact@v4
         with:
-          name: ice-browser-deb
-          path: dist/ice-browser_*_amd64.deb
+          name: ${{ inputs.native_sync && 'ice-sync-experiment-deb' || 'ice-browser-deb' }}
+          path: dist/**/ice-browser_*_amd64.deb
           if-no-files-found: error
           compression-level: 0

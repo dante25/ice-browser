@@ -24,7 +24,7 @@ runs:
   steps:
     - name: Set up portablelinux checkout and Ice hook
       shell: bash
-      run: bash core-build/build.sh setup
+      run: bash core-build/ci-entry.sh setup
 
     - name: Download Docker image
       uses: actions/download-artifact@v4
@@ -64,9 +64,9 @@ runs:
         _gha_final: ${{ inputs.final }}
       run: |
         if [ "${{ inputs.prepare-only }}" = true ]; then
-          bash core-build/build.sh prep
+          bash core-build/ci-entry.sh prep
         else
-          bash core-build/build.sh part
+          bash core-build/ci-entry.sh part
         fi
 
     - name: Export build cache
