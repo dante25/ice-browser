@@ -9,6 +9,9 @@ set -uo pipefail
 [ "${ICE_COMPILE_CHECK:-1}" = 0 ] && { echo "[ice] compile check disabled"; exit 0; }
 ninja=third_party/ninja/ninja; [ -x "$ninja" ] || ninja=ninja
 targets=(); missing=0
+if [[ "${ICE_NATIVE_SYNC:-0}" == 1 ]]; then
+  targets+=("obj/chrome/browser/password_manager/android/java.turbine.jar")
+fi
 for f in $(grep -h '^+++ b/.*\.cc$' ../patches/Ice/*.patch | sed 's|^+++ b/||' | sort -u); do
   if "$ninja" -C out/Default -t query "../../$f" >/dev/null 2>&1; then
     targets+=("../../$f^"); echo "[ice] compile check: $f"

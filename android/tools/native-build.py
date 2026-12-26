@@ -29,7 +29,7 @@ def ci(src):
     with tempfile.TemporaryDirectory(dir=os.environ.get('RUNNER_TEMP')) as tmp:
         target=Path(tmp)/'trial'
         build(src,target)
-        for f in [*recipe['TRIMS'],'patches/series','build.sh','ice-android/hook.sh',
+        for f in [*recipe['TRIMS'],recipe['PASSWORD_GN'],'patches/series','build.sh','ice-android/hook.sh',
                   'ice-android/prepare-core-sync.py','ice-android/wire-provider.py']:
             shutil.copy2(target/f,src/f)
         for f in (recipe['DISC'],recipe['BUTTON']):

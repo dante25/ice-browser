@@ -10,6 +10,11 @@ with tempfile.TemporaryDirectory() as tmp:
     d=Path(tmp).resolve()/'trial'
     prepare(src,d)
     assert (src/'patches/series').read_bytes()==snapshot
+    password=(d/module['PASSWORD_GN']).read_text()
+    assert password.count('google_play_services_basement_java')==2
+    assert password.count('google_play_services_base_java')==3
+    assert 'IcePasswordSettings.java' in password
+    assert 'google_play_services_package' not in (src/module['PASSWORD_GN']).read_text()
     assert (src/module['DISC']).exists()
     assert not (d/module['DISC']).exists()
     assert (src/module['BUTTON']).exists()

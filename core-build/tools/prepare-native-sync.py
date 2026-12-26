@@ -65,7 +65,22 @@ def prepare(uc):
             if v.startswith(b'--- a/chrome/browser/resources/settings/site_settings/v8_page.ts\n')]
     dep='ice-optimizer-ui.patch'
     replace(uc/'patches'/dep,piece)
-    out=[''.join(dep+'\n' if s.strip()==original else s for s in lines if s.strip() not in SKIP).encode(),
+    # The restored v4 reporting switch needs both the prefs header and
+    # using enum. Keep all other Safe Browsing changes from upstream.
+    sb='core/ungoogled-chromium/fix-building-without-safebrowsing.patch'
+    raw_sb=(uc/'patches'/sb).read_bytes()
+    if hashlib.sha256(raw_sb).hexdigest()!='8a95adc5a6770ccf8db2a184c2e07f84df704968d3a52d8dd6e01055314ba059':
+        raise ValueError('Unexpected Safe Browsing patch')
+    # The test constructor delegates to the original constructor, which
+    # also still takes the reporting callback.
+    for name in ('v4_update_protocol_manager.cc','sb_local_database_manager.cc','sb_local_database_manager.h'):
+        header=b'--- a/components/safe_browsing/core/browser/db/'+name.encode()+b'\n'
+        section,=[v for v in re.split(rb'(?m)(?=^--- a/)',raw_sb) if v.startswith(header)]
+        raw_sb=raw_sb.replace(section,b'')
+    sb_dep='ice-safebrowsing.patch'
+    replace(uc/'patches'/sb_dep,raw_sb)
+    replacements={original:dep+'\n',sb:sb_dep+'\n'}
+    out=[''.join(replacements.get(s.strip(),s) for s in lines if s.strip() not in SKIP).encode(),
          ''.join(s for s in files if not s.startswith(KEEP)).encode(),
          ''.join(s for s in pruning if s.strip() not in PREFS).encode()]
     for path,b in zip(inputs,out):replace(path,b)

@@ -16,6 +16,7 @@ from pathlib import Path
 import shutil
 
 SERIES = '34fbc0a841bb7b30a2a151fea3aa4d18660c18d61ebc66e9a282a0522f996584'
+PASSWORD_GN = 'ice-files/chrome/browser/password_manager/android/BUILD.gn'
 BUTTON = 'ice-files/chrome/browser/ui/android/toolbar/java/src/org/chromium/chrome/browser/toolbar/signin_button/SigninButtonMediator.java'
 DISC = 'ice-files/chrome/android/java/src/org/chromium/chrome/browser/identity_disc/IdentityDiscController.java'
 # Removing only Auth leaves overlapping BUILD.gn deletions and Java stubs.
@@ -89,6 +90,18 @@ def prepare(src, dest=None):
         trimmed[patch] = raw.split(boundary, 1)[0]
     if any('no Google account' not in (src/f).read_text() for f in (BUTTON, DISC)):
         raise ValueError('Unexpected Ice profile overlay')
+    # Ice overlays this entire target after Chromium patches. Restore the
+    # dependencies for the non-stub GMS consumers only in the native build.
+    password = (src/PASSWORD_GN).read_text()
+    base = '    "$google_play_services_package:google_play_services_base_java",\n'
+    basement = '    "$google_play_services_package:google_play_services_basement_java",\n'
+    utils = '    ":utils_java",\n'
+    resources = '    ":java_resources",\n    "//base:base_java",'
+    if (password.count(utils)!=2 or password.count(resources)!=1 or
+            'google_play_services_package' in password or 'IcePasswordSettings.java' not in password):
+        raise ValueError('Unexpected Ice password manager overlay')
+    password = password.replace(utils,utils+base+basement).replace(
+        resources,'    ":java_resources",\n'+base+'    "//base:base_java",')
     build = (src/'build.sh').read_text()
     marker = '  # Ignore the pruning error'
     if build.count(marker) != 1 or '  bash ice-android/hook.sh' not in build:
@@ -99,15 +112,17 @@ def prepare(src, dest=None):
         if dest.exists() or dest.is_relative_to(src):
             raise ValueError('Choose a new directory outside the source checkout')
         # A symlink in a writable path could point back at the input checkout.
-        for f in (*TRIMS, 'patches', 'domain_sub_2.list', 'patches/series', 'build.sh', 'ice-android', 'ice-android/prepare-core-sync.py', DISC, BUTTON, 'SigninButtonMediator.ice-original', 'IdentityDiscController.ice-original'):
+        for f in (*TRIMS, PASSWORD_GN, 'patches', 'domain_sub_2.list', 'patches/series', 'build.sh', 'ice-android', 'ice-android/prepare-core-sync.py', DISC, BUTTON, 'SigninButtonMediator.ice-original', 'IdentityDiscController.ice-original'):
             if (src/f).resolve() != src/f:
                 raise ValueError('Unexpected symlink in ' + f)
         shutil.copytree(src, dest, symlinks=True, ignore=shutil.ignore_patterns('.git'))
         shutil.copyfile(CORE_TOOL, dest/'ice-android/prepare-core-sync.py')
+        (dest/PASSWORD_GN).write_text(password)
         for name, body in trimmed.items():
             (dest/name).write_bytes(body)
         (dest/'patches/series').write_text(''.join(s for s in series.splitlines(True) if s.strip() not in skip))
-        (dest/'build.sh').write_text(build.replace(marker, HOOK + marker + " (core prep " + hashlib.sha256(CORE_TOOL.read_bytes()).hexdigest() + ")"))
+        (dest/'build.sh').write_text(build.replace('  bash ../ice-android/compile-check.sh',
+            '  ICE_NATIVE_SYNC=1 bash ../ice-android/compile-check.sh').replace(marker, HOOK + marker + " (core prep " + hashlib.sha256(CORE_TOOL.read_bytes()).hexdigest() + ")"))
         # Retain Chromium's profile button and toolbar sign-in controller.
         (dest/BUTTON).rename(dest/'SigninButtonMediator.ice-original')
         (dest/DISC).rename(dest/'IdentityDiscController.ice-original')

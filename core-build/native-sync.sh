@@ -20,7 +20,7 @@ if [[ "$cmd" == verify || "$cmd" == package || "$cmd" == part ]]; then
  }
 fi
 extra="$(python3 "$checker" --targets)"
-export ICE_CHECK_TARGETS="${ICE_CHECK_TARGETS:-} $extra"
+export ICE_CHECK_TARGETS="${ICE_CHECK_TARGETS:-} $extra ../../components/safe_browsing/core/browser/db/v4_update_protocol_manager.cc^"
 if [[ "$cmd" != verify && "$cmd" != package ]]; then
  bash "$root/core-build/build.sh" setup
 fi
