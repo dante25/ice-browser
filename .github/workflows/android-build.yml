@@ -3,13 +3,14 @@
 # Same relay as the upstream hosted build (and as the desktop core build): prep, then up to 8 build parts of ~5 h, the build tree
 # passed on as an artifact; the last part signs and uploads the APK (artifact release-<arch>). Signing: secrets KEYSTORE_B64 +
 # KEYSTORE_PASS if set (needed for an APK that can update itself), else the debug key of the build.
-# Runs only when android/RELEASE changes on the branch (on purpose) or by hand.
+
 name: Ice Android build
 
 on:
+  # A repair commit changes only the affected platform’s NATIVE_REBUILD marker.
   push:
-    branches: ["claude/vibrant-gauss-9sqpu7"]
-    paths: ["android/RELEASE"]
+    branches: ["claude/vibrant-gauss-9sqpu7", "codex/ice-google-sync"]
+    paths: ["android/RELEASE", "android/NATIVE_REBUILD"]
   workflow_dispatch:
     inputs:
       native_sync:
@@ -43,7 +44,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  ICE_NATIVE_SYNC: ${{ inputs.native_sync && '1' || '0' }}
+  ICE_NATIVE_SYNC: ${{ (inputs.native_sync || (github.event_name == 'push' && github.ref == 'refs/heads/codex/ice-google-sync')) && '1' || '0' }}
   ARCH: ${{ inputs.architecture || 'arm64' }}
   CHROMIUM_SOURCE_KIND: github
 
@@ -135,8 +136,8 @@ jobs:
           chromium_source: github
           source_run_id: ${{ inputs.source_run_id || '' }}
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
-          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
+          keystore_b64: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -191,8 +192,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
-          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
+          keystore_b64: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -247,8 +248,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
-          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
+          keystore_b64: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -303,8 +304,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
-          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
+          keystore_b64: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -359,8 +360,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
-          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
+          keystore_b64: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -415,8 +416,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
-          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
+          keystore_b64: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -471,8 +472,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
-          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
+          keystore_b64: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree
@@ -527,8 +528,8 @@ jobs:
           architecture: ${{ env.ARCH }}
           chromium_source: github
           threads: ${{ inputs.threads || 0 }}
-          keystore_b64: ${{ !inputs.native_sync && secrets.KEYSTORE_B64 || '' }}
-          keystore_pass: ${{ !inputs.native_sync && secrets.KEYSTORE_PASS || '' }}
+          keystore_b64: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_B64 || '' }}
+          keystore_pass: ${{ env.ICE_NATIVE_SYNC == '0' && secrets.KEYSTORE_PASS || '' }}
       # Ice: also keep the tree of a finished build, so that a later fix (source_run_id = this run)
       # recompiles only what it changes instead of hours from the last unfinished part.
       - name: Pack finished build tree

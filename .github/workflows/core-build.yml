@@ -8,13 +8,12 @@
 name: Ice core build
 
 on:
-  # workflow_dispatch only works once the file is on the default branch; until
-  # then a push to core-build that touches the build starts it.
-  # Full build (~10h) only when core-build/RELEASE is changed (bumped on purpose).
+  # A repair commit changes only the affected platform’s NATIVE_REBUILD marker.
   push:
-    branches: [core-build]
+    branches: [core-build, "codex/ice-google-sync"]
     paths:
       - "core-build/RELEASE"
+      - "core-build/NATIVE_REBUILD"
   workflow_dispatch:
     inputs:
       native_sync:
@@ -31,18 +30,18 @@ permissions:
   contents: read
 
 concurrency:
-  group: ice-core-build-${{ inputs.native_sync && 'native' || 'standard' }}
-  cancel-in-progress: true
+  group: ice-core-build-${{ (inputs.native_sync || (github.event_name == 'push' && github.ref == 'refs/heads/codex/ice-google-sync')) && 'native' || 'standard' }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/codex/ice-google-sync' }}
 
 defaults:
   run:
     shell: bash
 
 env:
-  ICE_NATIVE_SYNC: ${{ inputs.native_sync && '1' || '0' }}
+  ICE_NATIVE_SYNC: ${{ (inputs.native_sync || (github.event_name == 'push' && github.ref == 'refs/heads/codex/ice-google-sync')) && '1' || '0' }}
   ARCH: x86_64
-  ICE_PL_DIR: ${{ inputs.native_sync && 'core-build/.work/portablelinux-native-sync' || 'core-build/.work/portablelinux' }}
-  ICE_DEB_VERSION: ${{ inputs.native_sync && '156.0.8078.79-1~ice.sync1' || '156.0.8078.79-6' }}
+  ICE_PL_DIR: ${{ (inputs.native_sync || (github.event_name == 'push' && github.ref == 'refs/heads/codex/ice-google-sync')) && 'core-build/.work/portablelinux-native-sync' || 'core-build/.work/portablelinux' }}
+  ICE_DEB_VERSION: ${{ (inputs.native_sync || (github.event_name == 'push' && github.ref == 'refs/heads/codex/ice-google-sync')) && '156.0.8078.79-1~ice.sync1' || '156.0.8078.79-6' }}
   ICE_COMPILE_CHECK: ${{ (github.event_name == 'workflow_dispatch' && inputs.compile_check == false) && '0' || '1' }}
 
 jobs:
@@ -245,7 +244,7 @@ jobs:
       - name: Upload .deb
         uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.native_sync && 'ice-sync-experiment-deb' || 'ice-browser-deb' }}
+          name: ${{ (inputs.native_sync || (github.event_name == 'push' && github.ref == 'refs/heads/codex/ice-google-sync')) && 'ice-sync-experiment-deb' || 'ice-browser-deb' }}
           path: dist/**/ice-browser_*_amd64.deb
           if-no-files-found: error
           compression-level: 0
