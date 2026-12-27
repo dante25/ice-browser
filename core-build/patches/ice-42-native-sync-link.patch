@@ -1,0 +1,36 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -2266,6 +2266,7 @@ source_set("browser") {
+     "//chrome/browser/resource_coordinator",
+     "//chrome/browser/resource_coordinator:impl",
+     "//chrome/browser/resources/accessibility:resources",
++    "//chrome/browser/security_events",
+     "//chrome/browser/search_engine_choice",
+     "//chrome/browser/search_engine_choice:impl",
+     "//chrome/browser/search_provider_logos",
+diff --git a/chrome/browser/enterprise/BUILD.gn b/chrome/browser/enterprise/BUILD.gn
+--- a/chrome/browser/enterprise/BUILD.gn
++++ b/chrome/browser/enterprise/BUILD.gn
+@@ -733,7 +733,7 @@ source_set("impl") {
+   }
+ 
+   if (enterprise_cloud_content_analysis || is_android ||
+-      safe_browsing_mode == 1) {
++      safe_browsing_mode == 1 || is_linux) {
+     sources += [
+       "connectors/analysis/content_analysis_info.cc",
+       "connectors/common.cc",
+diff --git a/chrome/browser/safe_browsing/BUILD.gn b/chrome/browser/safe_browsing/BUILD.gn
+--- a/chrome/browser/safe_browsing/BUILD.gn
++++ b/chrome/browser/safe_browsing/BUILD.gn
+@@ -113,6 +113,9 @@ static_library("safe_browsing") {
+   deps = []
+ 
+   if (enable_extensions) {
++    public += [ "generated_safe_browsing_pref.h" ]
++    sources += [ "generated_safe_browsing_pref.cc" ]
++
+ 
+     if (is_chromeos) {
+       deps += [ "//chromeos/ash/components/system" ]
