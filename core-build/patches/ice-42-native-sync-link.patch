@@ -28,8 +28,8 @@ diff --git a/chrome/browser/safe_browsing/BUILD.gn b/chrome/browser/safe_browsin
    deps = []
  
    if (enable_extensions) {
-+    public += [ "generated_safe_browsing_pref.h" ]
-+    sources += [ "generated_safe_browsing_pref.cc" ]
++    public = [ "generated_safe_browsing_pref.h" ]
++    sources = [ "generated_safe_browsing_pref.cc" ]
 +
  
      if (is_chromeos) {
