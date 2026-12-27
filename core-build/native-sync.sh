@@ -20,11 +20,16 @@ if [[ "$cmd" == verify || "$cmd" == package || "$cmd" == part ]]; then
  }
 fi
 extra="$(python3 "$checker" --targets)"
-export ICE_CHECK_TARGETS="${ICE_CHECK_TARGETS:-} $extra ../../components/safe_browsing/core/browser/db/v4_update_protocol_manager.cc^"
+linux_targets=(
+    ../../components/safe_browsing/core/browser/db/v4_update_protocol_manager.cc^
+    ../../components/device_signals/core/browser/browser_utils.cc^
+    ../../chrome/browser/enterprise/signals/context_info_fetcher.cc^
+)
+export ICE_CHECK_TARGETS="${ICE_CHECK_TARGETS:-} $extra ${linux_targets[*]}"
 if [[ "$cmd" != verify && "$cmd" != package ]]; then
  bash "$root/core-build/build.sh" setup
 fi
-python3 "$root/core-build/tools/prepare-native-sync.py" "$uc"
+python3 "$root/core-build/tools/prepare-native-sync.py" --linux "$uc"
 case "$cmd" in
  setup) exit 0 ;;
  sources) exec bash "$root/core-build/build.sh" sources ;;

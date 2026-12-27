@@ -18,8 +18,8 @@ with tempfile.TemporaryDirectory() as t:
     shutil.copyfile(src/pref,root/pref)
     sb='patches/core/ungoogled-chromium/fix-building-without-safebrowsing.patch'
     shutil.copyfile(src/sb,root/sb)
-    m['prepare'](root)
-    m['prepare'](root)
+    m['prepare'](root, linux=True)
+    m['prepare'](root, linux=True)
     listing=(root/'patches/series').read_text().splitlines()
     assert not set(listing).intersection(m['SKIP'])
     assert len(listing)==len((src/'patches/series').read_text().splitlines())-5
@@ -29,7 +29,9 @@ with tempfile.TemporaryDirectory() as t:
     patched=(root/'patches/ice-safebrowsing.patch').read_bytes()
     assert b'v4_update_protocol_manager.cc' not in patched
     assert b'sb_local_database_manager.cc' not in patched and b'sb_local_database_manager.h' not in patched
-    assert patched.count(b'--- a/')==(src/sb).read_bytes().count(b'--- a/')-3
+    assert b'components/device_signals/core/browser/browser_utils.cc' not in patched
+    assert b'components/device_signals/core/browser/browser_utils.h' not in patched
+    assert patched.count(b'--- a/')==(src/sb).read_bytes().count(b'--- a/')-5
     ui=(root/'patches/ice-optimizer-ui.patch').read_text()
     assert 'v8_page.ts' in ui and ui.count('--- a/')==1
     assert len(m['PREFS'])==4
@@ -49,7 +51,7 @@ with tempfile.TemporaryDirectory() as t:
         assert 'https://clients4.google.com/chrome-sync"' in (pinned/'components/sync/base/sync_util.h').read_text()
         assert 'HasOAuthClientConfigured' in (pinned/'chrome/browser/signin/account_consistency_mode_manager.cc').read_text()
     (root/'patches/series').write_text('unexpected')
-    try:m['prepare'](root)
+    try:m['prepare'](root, linux=True)
     except ValueError:pass
     else:raise AssertionError('Changed tree accepted')
     print('PASS: native input selection, domain scope, revision and drift checks')

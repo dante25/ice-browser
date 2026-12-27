@@ -31,7 +31,7 @@ def replace(path, text):
         os.fchmod(f.fileno(),0o644)
     os.replace(f.name,path)
 
-def prepare(uc):
+def prepare(uc, *, linux=False):
     uc=uc.resolve()
     series=uc/'patches/series'
     domains=uc/'domain_substitution.list'
@@ -71,10 +71,20 @@ def prepare(uc):
     raw_sb=(uc/'patches'/sb).read_bytes()
     if hashlib.sha256(raw_sb).hexdigest()!='8a95adc5a6770ccf8db2a184c2e07f84df704968d3a52d8dd6e01055314ba059':
         raise ValueError('Unexpected Safe Browsing patch')
-    # The test constructor delegates to the original constructor, which
-    # also still takes the reporting callback.
-    for name in ('v4_update_protocol_manager.cc','sb_local_database_manager.cc','sb_local_database_manager.h'):
-        header=b'--- a/components/safe_browsing/core/browser/db/'+name.encode()+b'\n'
+    # Retain the reporting callback constructors and the device signal
+    # helpers required by the native ContextInfoFetcher.
+    keep_sections = (
+        'components/safe_browsing/core/browser/db/v4_update_protocol_manager.cc',
+        'components/safe_browsing/core/browser/db/sb_local_database_manager.cc',
+        'components/safe_browsing/core/browser/db/sb_local_database_manager.h',
+    )
+    if linux:
+        keep_sections += (
+            'components/device_signals/core/browser/browser_utils.cc',
+            'components/device_signals/core/browser/browser_utils.h',
+        )
+    for name in keep_sections:
+        header=b'--- a/'+name.encode()+b'\n'
         section,=[v for v in re.split(rb'(?m)(?=^--- a/)',raw_sb) if v.startswith(header)]
         raw_sb=raw_sb.replace(section,b'')
     sb_dep='ice-safebrowsing.patch'
@@ -90,4 +100,7 @@ def prepare(uc):
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('uc',type=Path)
-    prepare(parser.parse_args().uc)
+    parser.add_argument('--linux', action='store_true',
+                        help='Keep Safe Browsing preference readers used by Linux')
+    args = parser.parse_args()
+    prepare(args.uc, linux=args.linux)
