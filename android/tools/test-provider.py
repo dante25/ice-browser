@@ -11,7 +11,21 @@ with tempfile.TemporaryDirectory() as t:
     module=Path('components/signin/public/android')
     shutil.copytree(fixture/module,temp/module)
     provider=temp/'IceAccountManagerDelegate.java'
+    java=temp/module/'java/src/org/chromium/components/signin'
+    fallback=java/'NullAccountManagerDelegate.java'
+    initial=fallback.read_bytes()
+    factory_before=(java/'AccountManagerFacadeProvider.java').read_bytes()
+    rules_before=(temp/module/'BUILD.gn').read_bytes()
     assert not wire(temp,provider)
+    prepared=fallback.read_text()
+    assert prepared.count('ThreadUtils.runOnUiThread(() -> callback.onResult(null));')==1
+    assert 'does not implement createAddAccountIntent' not in prepared
+    assert 'does not implement getAccessToken' in prepared
+    assert (java/'AccountManagerFacadeProvider.java').read_bytes()==factory_before
+    assert (temp/module/'BUILD.gn').read_bytes()==rules_before
+    assert not wire(temp,provider)
+    assert fallback.read_text()==prepared
+    fallback.write_bytes(initial)
     provider.write_text('invalid')
     try:build(src,temp/'bad',provider)
     except ValueError:pass
@@ -22,7 +36,7 @@ with tempfile.TemporaryDirectory() as t:
     build(src,out,provider)
     assert provider.read_bytes()==(out/'ice-android'/provider.name).read_bytes()
     assert wire(temp,provider)
-    java=temp/module/'java/src/org/chromium/components/signin'
+    assert fallback.read_bytes()==initial
     assert (java/provider.name).read_bytes()==provider.read_bytes()
     factory=(java/'AccountManagerFacadeProvider.java').read_text()
     assert 'ServiceLoaderUtil.maybeCreate(AccountManagerDelegate.class)' in factory
